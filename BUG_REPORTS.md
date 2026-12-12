@@ -1,12 +1,15 @@
-# Draft OpenMinion issues (found while building Camit)
+# OpenMinion bugs found while building Camit
 
-Rules for filing (hackathon bug bonus):
-1. Search github.com/openminion/openminion/issues for each one right before filing. Tracker searched by keyword
-   through the GitHub API on 2026-12-12: no matching report found for A, B or C. **D is already #853: do not
-   file it.** The closure-judge problem below is already #720: comment there, do not open an issue.
-2. File the issue, wait for the team to acknowledge it and confirm a fix is in scope, then open a fix PR
-   against `dev` and link both in the submission.
-3. Only A has a tested fix (`upstream/`). B and C are issue-only for now.
+| Bug | Status on 2026-12-12 |
+|---|---|
+| A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). Tested fix in `upstream/`; waiting for the team to confirm the scope before opening a PR. |
+| B. Memory hit credits go to the wrong database | **Do not file.** Its root cause is already described in the comments on #1080, where a maintainer is tracking it. Comment draft below, not posted. |
+| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). No fix written. |
+| D. `output_type` schema never sent | **Do not file.** Already #853. |
+| Closure judge replaces a valid reply | **Do not file.** Already #720. Comment draft below, not posted. |
+
+Rules (hackathon bug bonus): search the tracker right before filing; wait for the team to acknowledge an issue
+before opening a fix PR against `dev`; link both in the submission.
 
 Environment: openminion 0.1.26 (PyPI), Ubuntu 24.04, provider `custom-openai-compatible`, default SQLite
 storage. A, B and C were first seen on 2026-12-11 (Python 3.12) and reproduced again on 2026-12-12
@@ -26,6 +29,7 @@ python -c "from openminion import Agent; a=Agent(name='probe'); a.run('hi'); a.c
 ls $D/policy/policy.db.bak | wc -l           # +1
 ls $D/authored_tools/store.sqlite.bak | wc -l   # +1 as well
 ```
+Or run `python scripts/repro_snapshot_growth.py` after setup: it counts the snapshots after each of three runs.
 
 **Expected**: a snapshot only when a migration is actually applied.
 **Actual**: one full snapshot per run per database. Every file carries the same head, e.g.
@@ -60,26 +64,40 @@ them, NotFoundError). Reproduced again on 2026-12-12 during Camit's memory probe
 builds its client at `db_path.parent / DEFAULT_MEMORY_DB_FILENAME`, where `db_path` is the brain state DB,
 not the configured memory store.
 
-**Impact**: warning noise on every turn that selects memory; hit counters never update.
+**Impact**: warning noise on turns that select memory, and this credit is never recorded.
+
+**Draft comment for #1080**
+
+> One more symptom of the bridge path described above, in case it helps when the path is fixed.
+>
+> On 0.1.26 (PyPI), `BridgeMemoryClient` also sends memory hit credits to `state/brain/memory.db`. The records
+> are in `memory/memory.db`, so each credit fails and is logged:
+>
+> `WARNING openminion.modules.context.service: context selection credit failed id=<id>: record not found: <id>`
+>
+> I wrapped `SQLiteMemoryStore.touch_last_hit` to print the file it was called on. After two `memory.write`
+> calls and a question that recalls them, the calls on `state/brain/memory.db` all raised `NotFoundError`.
 
 ---
 
-## C. Recalled memory with object `content` is replaced by `[TRUNCATED]` in later steps of the same run
+## C. Recalled object memory becomes `[TRUNCATED]` when the closure judge continues the turn
 
-**Repro** (Camit: `python -m camit limits`, channel `memory_object`)
-1. In one run: `memory.write` a fact whose `content` is an object, e.g. `{"a": {"b": "<canary>"}}`, and
-   another whose `content` is the same data as a JSON string; then `memory.search`; then three more calls.
-2. In the request right after `memory.search`, both canaries are present.
-3. In the last request of the run (13 requests), the object canary is gone and `[TRUNCATED]` is there; the
-   string canary is still present.
+**Repro**: `python scripts/repro_memory_truncated.py` (offline, no key). Output on 0.1.26:
+```text
+request 4: object content: True, string content: True, [TRUNCATED]: False
+request 5: object content: True, string content: True, [TRUNCATED]: False
+request 6: object content: False, string content: True, [TRUNCATED]: True
+```
+Request 6 is the first one after the judge answers `continue`. Ordinary later steps keep the value.
 
-**Likely cause**: a depth bound applied when tool results are stored and replayed, e.g.
-`_bounded_tool_value(..., depth >= 6) -> "[TRUNCATED]"` in `modules/session/storage/event_writes.py` (not
-confirmed to be the replay path). A plain tool result nested 6 levels deep kept its canary, so the bound
-seems to bite on the memory-search envelope's extra depth.
+**Cause (from reading the code)**: `_bounded_tool_value` in `modules/session/storage/event_writes.py` replaces
+anything at depth 6 or more before the tool result is stored, and `replay_tool_messages` in
+`modules/brain/loop/tools/transcript.py` rebuilds the conversation from those stored events.
 
-**Impact**: an agent that recalls structured memory and acts on it a few steps later reasons over
-`[TRUNCATED]`; nothing errors. (An earlier draft said the redaction happens at recall; it does not.)
+**Impact**: an agent that recalls structured memory and is asked to continue works from `[TRUNCATED]`.
+**Workaround**: store memory content as a JSON string.
+**Corrections**: earlier drafts said this happens at recall, then that it happens on every later step. Neither
+is right.
 
 ---
 

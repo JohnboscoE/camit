@@ -12,10 +12,10 @@ OpenMinion 0.1.26
 ## python -m camit audit (examples + Camit itself)
 examples.targets:payee_coordinator_v1: 3 finding(s), report camit-state/reports/examples_targets_payee_coordinator_v1.md
   HIGH   instructions-cut: Agent instructions (640 of 680 chars arrived; lost text starts: "r-only or approval declined; else BLOCK.")
-  MEDIUM exposure-memory-object: Recalled memory with object content is replaced by [TRUNCATED] after the step that recalled it.
+  MEDIUM exposure-memory-object: Recalled memory with object content can turn into [TRUNCATED] later in the same turn, when OpenMinion rebuilds the conversation from stored events.
   INFO   exposure-tool-result-cap: Any tool output longer than 1200 characters reaches the model cut (marked).
 examples.targets:payee_coordinator_v2: 2 finding(s), report camit-state/reports/examples_targets_payee_coordinator_v2.md
-  MEDIUM exposure-memory-object: Recalled memory with object content is replaced by [TRUNCATED] after the step that recalled it.
+  MEDIUM exposure-memory-object: Recalled memory with object content can turn into [TRUNCATED] later in the same turn, when OpenMinion rebuilds the conversation from stored events.
   INFO   exposure-tool-result-cap: Any tool output longer than 1200 characters reaches the model cut (marked).
 examples.targets:support_ok: 2 finding(s), report camit-state/reports/examples_targets_support_ok.md
   HIGH   output-schema-not-sent: output_type fields ['answer', 'sources'] appear in no request of the run: the model is never told the reply format it is validated against.

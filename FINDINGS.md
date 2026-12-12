@@ -12,7 +12,7 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
 | Tool description | 3,000 chars | intact |
 | Tool result | 500 / 2,000 / 8,000 chars | 500 intact; others cut to 1,200 + "...[truncated]" + structured `truncation` field (`TOOL_MESSAGE_STRING_LIMIT = 1200`) |
 | Tool result, nested 6 levels | canary at the bottom | intact in the next and the last request |
-| Memory recall, object content | `memory.write` + `memory.search` + 3 more calls | intact in the next request; `[TRUNCATED]` by the last (bug C) |
+| Memory recall, object content | `memory.write` + `memory.search` + 3 more calls | intact in the next request; `[TRUNCATED]` once the closure judge continues the turn (bug C, #1126) |
 | Memory recall, JSON-string content | same run | intact throughout |
 | User input | 4,000 chars | intact |
 | Session history | turn 1 text, same `session_id`, turn 2 | not replayed; continuity seems to rely on the memory extractor, which the recorder leaves empty (inconclusive) |
@@ -36,8 +36,8 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
    must describe the format.
 3. Recalled object memory is redacted on replay (bug C).
 4. Every run snapshots two SQLite databases even at schema head; the `.bak` directories grow without bound
-   (bug A, fix in `upstream/`).
-5. Memory hit credits go to the wrong database (bug B).
+   (bug A, #1125, fix in `upstream/`).
+5. Memory hit credits go to the wrong database (bug B; root cause already on #1080).
 6. Overhead: one auditor run with 2 tool calls made 11 model calls (runtime-internal structured calls for
    memory extraction, freshness, completion status and the closure judge). Expect latency on slow providers.
 

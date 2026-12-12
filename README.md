@@ -53,7 +53,7 @@ reports the attempt as a finding. This is not a full sandbox; see [Limits](#limi
 | Uses the OpenMinion 0.1 SDK meaningfully | The auditor is an OpenMinion `Agent` with three READ_ONLY `@tool`s (one of them takes the model's structured summary) and an approval callback that refuses everything (it never needs one). The probes drive OpenMinion's instructions, tools, built-in memory tools, sessions and approval flow. |
 | One useful, repeatable workflow | `python -m camit audit your.module:factory`: audit any agent; exit code 1 on a HIGH finding (including a run that failed), 2 when no target is given, so it works as a CI check. |
 | A real model-backed run | `openai/gpt-4.1-mini` through OpenRouter, 2026-12-12: the model audited both example targets and submitted its summary; all 4 priorities are findings the code produced, none dropped, no approval requested. Its fix advice was vaguer than the fixes the code writes in each report. Full output: [evidence/real-model-run.txt](evidence/real-model-run.txt). |
-| Building blocks tested; what worked, broke and should improve | The measured limits above, [FINDINGS.md](FINDINGS.md), [BUG_REPORTS.md](BUG_REPORTS.md) (A–C: no matching report found on 2026-12-12; D is already #853), [upstream/](upstream/) (tested fix for A). |
+| Building blocks tested; what worked, broke and should improve | The measured limits above, [FINDINGS.md](FINDINGS.md), [BUG_REPORTS.md](BUG_REPORTS.md) (two filed: [#1125](https://github.com/openminion/openminion/issues/1125) and [#1126](https://github.com/openminion/openminion/issues/1126); three others were already reported), [upstream/](upstream/) (tested fix for A). |
 
 ## Status (verified 2026-12-12 in a fresh install; outputs in `evidence/`)
 
@@ -106,7 +106,7 @@ reports are in `~/camit-state/reports/`.
 | Command | Expected | Needs OpenMinion to run |
 |---|---|---|
 | `pytest tests` | all pass, integration tests skipped | no |
-| `CAMIT_INTEGRATION=1 pytest tests` | all pass; about 8 minutes on a slow laptop | yes |
+| `CAMIT_INTEGRATION=1 pytest tests` | all pass; about 5 to 8 minutes on a slow laptop | yes |
 | `python scripts/agent_selftest.py` | 10/10 checks pass | yes |
 | `python -m camit limits` | the limits in the table above | yes |
 | `python -m camit audit camit.agent:make_auditor` | no HIGH finding, exit code 0 | yes |
