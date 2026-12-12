@@ -4,6 +4,8 @@
 the model.** Built with the OpenMinion 0.1 Python SDK for Cortensor Hackathon #5. Rules and scope for anyone
 continuing this work: [CAMIT.md](CAMIT.md).
 
+Project page, where you can paste your own instructions and see what gets cut: https://camit.vercel.app
+
 ## The problem
 
 An agent framework sits between your code and the model. It can cut your instructions, truncate tool
