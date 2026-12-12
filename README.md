@@ -21,7 +21,7 @@ It happens in OpenMinion too. Measured on 0.1.26 with Camit:
 |---|---|
 | Agent instructions over 640 characters | the first 640 + "...[truncated]"; no error for the developer |
 | A tool result over 1,200 characters | the first 1,200 + "...[truncated]" and a `truncation` field |
-| A recalled memory whose content is an object | intact once, then `[TRUNCATED]` in later steps of the same run |
+| A recalled memory whose content is an object | intact at first, then `[TRUNCATED]` if OpenMinion continues the turn after its own completion check |
 | `output_type=YourModel` | the schema is never sent; the reply is only validated against it afterwards |
 | A tool description of 3,000 characters; a 4,000-char user message | intact |
 
@@ -67,30 +67,75 @@ reports the attempt as a finding. This is not a full sandbox; see [Limits](#limi
 
 Not done yet: a second framework, the session-history channel with a real model.
 
-## Quickstart (Linux or WSL)
+## Setup and test (for judges, human or AI)
+
+**You need:** Linux or WSL on Windows, Python 3.12 or 3.13, `git`, and internet access for the install. No API
+key is needed for steps 1 to 4: Camit uses a local stand-in instead of a model, so those steps are free and make
+no model calls. macOS and native Windows are untested.
+
+**1. Install**
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-# WSL only, if this folder is under /mnt/c: OpenMinion needs its config file private (mode 600), which Windows
-# drives do not support by default, so keep both state folders on the Linux disk.
-export OPENMINION_HOME=~/camit-home CAMIT_STATE=~/camit-state && mkdir -p ~/camit-home
+git clone https://github.com/JohnboscoE/camit.git && cd camit
+python3 -m venv .venv && source .venv/bin/activate    # if this fails on Ubuntu: sudo apt install python3-venv
+pip install -r requirements.txt                       # installs openminion==0.1.26, pydantic, pytest
+```
 
-pytest tests                                         # unit tests
-CAMIT_INTEGRATION=1 pytest tests                     # + integration against the installed OpenMinion
+**2. Keep state outside the repo.** OpenMinion needs its config file private (mode 600), which Windows drives
+under `/mnt/c` do not support by default. These folders work everywhere:
 
-python -m camit limits                               # measure this OpenMinion version's channel limits
-python -m camit audit examples.targets:payee_coordinator_v1 examples.targets:support_ok
-python -m camit audit examples.targets:payee_coordinator_v2   # the same coordinator, fixed: no HIGH finding
-python scripts/agent_selftest.py                     # auditor agent with a scripted stand-in model
+```bash
+export OPENMINION_HOME=~/camit-home CAMIT_STATE=~/camit-state
+mkdir -p "$OPENMINION_HOME"
+```
 
-# real model (your own provider config; the audit itself never uses it)
-openminion setup --provider cortensor-portal --model <model> --no-chat --check-provider   # needs CORTENSOR_API_KEY
+**3. See Camit catch a real bug.** The first audit also measures this OpenMinion version's limits, so it can
+take a few minutes on a slow machine.
+
+```bash
+python -m camit audit examples.targets:payee_coordinator_v1; echo "exit code: $?"
+python -m camit audit examples.targets:payee_coordinator_v2; echo "exit code: $?"
+```
+
+Expected: v1 has a `HIGH   instructions-cut` finding that quotes the lost text (`"r-only or approval declined;
+else BLOCK."`) and `exit code: 1`. v2, the fixed version, has no HIGH finding and `exit code: 0`. The full
+reports are in `~/camit-state/reports/`.
+
+**4. Run the checks**
+
+| Command | Expected | Needs OpenMinion to run |
+|---|---|---|
+| `pytest tests` | all pass, integration tests skipped | no |
+| `CAMIT_INTEGRATION=1 pytest tests` | all pass; about 8 minutes on a slow laptop | yes |
+| `python scripts/agent_selftest.py` | 10/10 checks pass | yes |
+| `python -m camit limits` | the limits in the table above | yes |
+| `python -m camit audit camit.agent:make_auditor` | no HIGH finding, exit code 0 | yes |
+
+Our own outputs are in [evidence/](evidence/) for comparison.
+
+**5. Optional: run the auditor agent on a real model.** This uses your own key and costs a little.
+We ran it with OpenRouter; the Cortensor provider is untested. The audits
+themselves still never receive the key.
+
+```bash
+read -rsp "OpenRouter key: " OPENROUTER_API_KEY && export OPENROUTER_API_KEY    # paste only the key, then Enter
+openminion setup --provider openrouter --model openai/gpt-4.1-mini --no-chat --check-provider
+# or Cortensor: export CORTENSOR_API_KEY the same way, then use --provider cortensor-portal --model <model>
 python -m camit agent "Audit examples.targets:payee_coordinator_v1 and examples.targets:support_ok"
 ```
 
-Reports are written to `camit-state/reports/` (Markdown and JSON). Audit your own agent by giving Camit a
-zero-argument factory that returns an `Agent` built without `config_path`.
+**Audit your own agent:** write a function with no arguments that returns an `Agent` built without
+`config_path`, then run `python -m camit audit your.module:function` from the folder that holds the module.
+
+**If something fails**
+
+| Message | Fix |
+|---|---|
+| `permissions must be 600` | Do step 2 again in this terminal; `OPENMINION_HOME` is still on a Windows drive. |
+| `No module named camit` | Run the commands from the repo folder, with the virtual environment active. |
+| A timeout during `openminion setup` | The machine was short on memory. Close other programs and run it again. |
+
+Reports are written as Markdown and JSON to `$CAMIT_STATE/reports/` (`camit-state/reports/` if it is not set).
 
 ## Limits
 

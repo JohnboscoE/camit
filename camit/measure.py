@@ -198,8 +198,8 @@ def exposure_findings(intended: dict, limits: dict) -> list:
     mem = limits.get("memory_object") or {}
     if any(norm(b) == "memorywrite" for b in intended.get("builtin_tools", [])) and mem.get("status") == "lost_later":
         out.append({"id": "exposure-memory-object", "severity": "medium",
-                    "what": "Recalled memory with object content is replaced by [TRUNCATED] after the step that "
-                            "recalled it.",
+                    "what": "Recalled memory with object content can turn into [TRUNCATED] later in the same turn, when "
+                            "OpenMinion rebuilds the conversation from stored events.",
                     "fix": "Store memory content as a JSON string, or act on it in the step right after recall."})
     return out
 

@@ -59,4 +59,5 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
 ## Corrections to earlier notes
 
 - The instructions limit is 640, not "about 860" as an earlier note said.
-- Bug C happens on later steps, not at recall.
+- Bug C does not happen at recall, and not on every later step either: it happens when OpenMinion's closure
+  judge says "continue" and the conversation is rebuilt from stored events.
