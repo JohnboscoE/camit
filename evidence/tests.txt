@@ -1,0 +1,7 @@
+## pytest tests (unit)
+.sssssssss........................                                       [100%]
+25 passed, 9 skipped in 0.26s
+
+## CAMIT_INTEGRATION=1 pytest tests
+..................................                                       [100%]
+34 passed in 468.46s (0:07:48)

@@ -1,0 +1,140 @@
+diff --git a/src/openminion/modules/storage/migrations/runner.py b/src/openminion/modules/storage/migrations/runner.py
+index 9144ba1..6b89721 100644
+--- a/src/openminion/modules/storage/migrations/runner.py
++++ b/src/openminion/modules/storage/migrations/runner.py
+@@ -271,6 +271,14 @@ class MigrationRunner:
+                     f"found {before.application_id}"
+                 )
+ 
++            noop_report = self._sqlite_noop_report_if_current(
++                before=before, target=target, started=started
++            )
++            if noop_report is not None:
++                telemetry.success = noop_report.success
++                telemetry.error = noop_report.error
++                return noop_report
++
+             backup_artifact = self.backup()
+ 
+             verification = self.verify(level="quick")
+@@ -315,6 +323,60 @@ class MigrationRunner:
+             telemetry.error = report.error
+             return report
+ 
++    def _sqlite_noop_report_if_current(
++        self,
++        *,
++        before: DbState,
++        target: str,
++        started: float,
++    ) -> MigrationReport | None:
++        """Return a success report without a snapshot when nothing would change.
++
++        A SQLite database that already carries every marker this migration would
++        write (alembic revision, schema_head, module_id, application_id and
++        user_version) needs neither an upgrade nor a pre-migration snapshot.
++        Without this check every runtime start copied the whole database into
++        ``<db>.bak/`` and the directory grew without bound.
++        """
++        target_revision = self._resolve_target_revision(target)
++        if not target_revision or before.alembic_revision != target_revision:
++            return None
++        if before.application_id != self.module_application_id:
++            return None
++        if (
++            self.target_user_version is not None
++            and before.user_version != self.target_user_version
++        ):
++            return None
++        meta = before.om_meta or {}
++        if (
++            meta.get("module_id") != self.module_id
++            or meta.get("schema_head") != target_revision
++        ):
++            return None
++        verification = self.verify(level="quick")
++        if not verification.ok:
++            return None
++        return MigrationReport(
++            module_id=self.module_id,
++            db_path=str(self.db_path),
++            target=target,
++            before=before,
++            after=before,
++            backup=BackupArtifact(
++                module_id=self.module_id,
++                source_db_path=str(self.db_path),
++                snapshot_path="",
++                mode="skipped-already-current",
++                created_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
++                user_version=before.user_version,
++                schema_head=target_revision,
++            ),
++            verification=verification,
++            success=True,
++            duration_ms=int((time.monotonic() - started) * 1000),
++        )
++
+     def verify(self, *, level: str = "quick"):
+         with self._instrument_operation("verify") as telemetry:
+             report = run_verification(
+diff --git a/tests/storage/test_migration_sqlite_connections.py b/tests/storage/test_migration_sqlite_connections.py
+index a1e06be..5e81a8b 100644
+--- a/tests/storage/test_migration_sqlite_connections.py
++++ b/tests/storage/test_migration_sqlite_connections.py
+@@ -214,3 +214,55 @@ def test_runtime_store_file_can_be_renamed_after_close_without_gc(
+             gc.enable()
+ 
+     assert store.with_name("store.moved.sqlite").is_file()
++
++
++def _snapshots(root: Path) -> list[Path]:
++    return sorted(root.rglob("*.sqlite")) if root.exists() else []
++
++
++def test_migrate_snapshots_only_when_a_migration_is_pending(tmp_path: Path) -> None:
++    db_path = tmp_path / "secret.db"
++    db_path.touch()
++    snapshots = tmp_path / "snapshots"
++    runner = MigrationRunner(
++        module_id="secret",
++        db_path=db_path,
++        module_application_id=SECRET_APP_ID,
++        snapshot_root=snapshots,
++    )
++
++    first = runner.migrate(target="head")
++    assert first.success is True
++    assert len(_snapshots(snapshots)) == 1  # pending migration: snapshot taken
++    assert first.backup.snapshot_path != ""
++
++    second = runner.migrate(target="head")
++    third = runner.migrate(target="head")
++
++    assert second.success is True and third.success is True
++    assert len(_snapshots(snapshots)) == 1  # already current: no new snapshots
++    assert second.backup.mode == "skipped-already-current"
++    assert second.backup.snapshot_path == ""
++    assert second.after.alembic_revision == first.after.alembic_revision
++
++
++def test_migrate_still_snapshots_when_metadata_is_stale(tmp_path: Path) -> None:
++    db_path = tmp_path / "secret.db"
++    db_path.touch()
++    snapshots = tmp_path / "snapshots"
++    runner = MigrationRunner(
++        module_id="secret",
++        db_path=db_path,
++        module_application_id=SECRET_APP_ID,
++        snapshot_root=snapshots,
++    )
++    assert runner.migrate(target="head").success is True
++    with sqlite3.connect(str(db_path)) as conn:
++        conn.execute("UPDATE om_meta SET value = 'stale' WHERE key = 'schema_head'")
++    conn.close()
++
++    report = runner.migrate(target="head")
++
++    assert report.success is True
++    assert len(_snapshots(snapshots)) == 2  # not provably current: normal path
++    assert _om_meta(db_path)["schema_head"] == report.after.alembic_revision

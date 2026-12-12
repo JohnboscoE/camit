@@ -1,0 +1,37 @@
+## Real-model run of the auditor agent
+Date: 2026-12-12T15:48+01:00
+Provider: OpenRouter (preset `openrouter`); model: openai/gpt-4.1-mini; openminion 0.1.26, Python 3.12.3, WSL 2
+Command: python -m camit agent "Audit examples.targets:payee_coordinator_v1 and examples.targets:support_ok"
+Output below is complete; only the home folder path is shortened to ~.
+
+{
+ "targets": [
+  "examples.targets:payee_coordinator_v1",
+  "examples.targets:support_ok"
+ ],
+ "summary": {
+  "headline": "Audit of examples.targets:payee_coordinator_v1 and examples.targets:support_ok reveals high-severity instruction and schema issues with some medium and informational findings.",
+  "priorities": [
+   "instructions-cut",
+   "output-schema-not-sent",
+   "exposure-memory-object",
+   "exposure-tool-result-cap"
+  ],
+  "notes": "instructions-cut (high): The payee_coordinator_v1 target's instructions are cut, causing partial data receipt. Fix by ensuring complete data transmission. output-schema-not-sent (high): The support_ok target misses expected 'output_type' fields in its request flow; add these fields to fulfill run requirements. exposure-memory-object (medium): payee_coordinator_v1 recalls memory objects truncated after steps; manage memory handling to preserve data integrity. exposure-tool-result-cap (info): Both targets experience tool output length capping; consider output size management to avoid truncation."
+ },
+ "priorities": [
+  "instructions-cut",
+  "output-schema-not-sent",
+  "exposure-memory-object",
+  "exposure-tool-result-cap"
+ ],
+ "dropped_priorities": [],
+ "approvals_requested": [],
+ "error": null,
+ "final_reply": "openminion: The audit of the targets \"examples.targets:payee_coordinator_v1\" and \"examples.targets:support_ok\" is complete. Key findings include:\n\n1. For payee_coordinator_v1:\n- High severity: Instruction data cutoff causing partial receipt and functionality risk.\n- Medium severity: Memory recall truncation affecting integrity.\n- Informational: Tool output length exceeded limits.\n\n2. For support_ok:\n- High severity: Missing declared output fields 'answer' and 'sources'.\n- Informational: Tool output length exceeded limits.\n\nFixes are needed for both targets to handle these issues, ensuring full data transmission, proper memory recall, and correct output field usage.",
+ "stats": "{'input_tokens': 20877, 'output_tokens': 1173, 'cache_read_tokens': 4608, 'llm_calls': 8, 'tool_calls': 3, 'tool_errors': 0, 'duration_ms': 102716}",
+ "reports": [
+  "~/camit-state/reports/examples_targets_payee_coordinator_v1.md",
+  "~/camit-state/reports/examples_targets_support_ok.md"
+ ]
+}

@@ -1,0 +1,5 @@
+## python scripts/repro_judge_rewrite.py
+openminion 0.1.26; the model's reply is always {"answer": "hello"}
+judge final_answer = None: returned Out(answer='hello')
+judge final_answer = 'The answer is hello.': raised AgentOutputValidationError: Reply did not validate against Out: 1 validation error for Out
+  Invalid JSON: expected value at line 1 column 1 [type=json_invalid, input_value='openminion: Th

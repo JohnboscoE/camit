@@ -1,0 +1,13 @@
+## agent self-test
+PASS  invented id dropped by code
+PASS  real priority kept
+PASS  no approval asked
+PASS  all three tool results reached the model
+PASS  judge replaced the final reply
+PASS  summary survived the judge
+PASS  tool results under 1,200 chars and unmarked
+PASS  report has code facts
+PASS  report has model summary + dropped id
+PASS  no run error
+stats: {'input_tokens': 0, 'output_tokens': 0, 'cache_read_tokens': 0, 'llm_calls': 9, 'tool_calls': 3, 'tool_errors': 0, 'duration_ms': 290442}
+10/10 checks passed

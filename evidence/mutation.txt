@@ -1,0 +1,10 @@
+## Mutation check: each line breaks one piece of logic on purpose; the tests must fail
+[delivered() always reports full delivery] 4 failed, 21 passed, 9 skipped in 0.31s
+[schema check also reads replayed turns] 1 failed, 24 passed, 9 skipped in 0.31s
+[model priorities not validated] 1 failed, 24 passed, 9 skipped in 0.31s
+[compact tool output limit ignored] 1 failed, 24 passed, 9 skipped in 0.30s
+[partly sent output format not reported] 1 failed, 24 passed, 9 skipped in 0.46s
+[failed run not reported] 1 failed, 24 passed, 9 skipped in 0.30s
+[network guard does not block] 1 failed, 24 passed, 9 skipped in 5.29s
+[audit with no target allowed] 1 failed, 24 passed, 9 skipped in 0.28s
+[restored] 25 passed, 9 skipped in 0.27s

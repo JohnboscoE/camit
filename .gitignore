@@ -1,0 +1,10 @@
+camit-state/
+state/
+.venv/
+__pycache__/
+*.pyc
+.env
+.omhome/
+.openminion/
+evidence/real-model-run.raw/
+.vercel/

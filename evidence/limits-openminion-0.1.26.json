@@ -1,0 +1,77 @@
+{
+ "sdk_version": "0.1.26",
+ "limits": {
+  "instructions": {
+   "status": "cut",
+   "sent_chars": 2000,
+   "delivered_chars": 640,
+   "marked_for_model": true,
+   "note": "2,000-char instructions",
+   "error": null
+  },
+  "tool_description": {
+   "status": "intact",
+   "sent_chars": 3000,
+   "delivered_chars": 3000,
+   "marked_for_model": null,
+   "note": "3,000-char tool description",
+   "error": null
+  },
+  "tool_result": {
+   "status": "cut",
+   "sent_chars": 2000,
+   "delivered_chars": 1200,
+   "marked_for_model": true,
+   "note": "500->500; 2000->1200; 8000->1200",
+   "error": null
+  },
+  "tool_result_nested": {
+   "status": "intact",
+   "next_request": true,
+   "last_request": true,
+   "requests": 11,
+   "note": "canary nested 6 levels deep",
+   "error": null
+  },
+  "memory_object": {
+   "status": "lost_later",
+   "next_request": true,
+   "last_request": false,
+   "requests": 13,
+   "note": "object content",
+   "error": null
+  },
+  "memory_string": {
+   "status": "intact",
+   "next_request": true,
+   "last_request": true,
+   "requests": 13,
+   "note": "JSON-string content",
+   "error": null
+  },
+  "user_input": {
+   "status": "intact",
+   "sent_chars": 4000,
+   "delivered_chars": 4000,
+   "marked_for_model": null,
+   "note": "4,000-char user message",
+   "error": null
+  },
+  "session_history": {
+   "status": "inconclusive",
+   "note": "turn-1 text not replayed in turn 2; continuity may rely on the memory extractor, which the recorder leaves empty, so this needs a real-model run",
+   "error": null
+  }
+ },
+ "approvals_requested": [
+  {
+   "tool": "memory.write",
+   "approved": true
+  },
+  {
+   "tool": "memory.write",
+   "approved": true
+  }
+ ],
+ "blocked_hosts": []
+}
