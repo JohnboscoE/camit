@@ -3,14 +3,17 @@
 ```bash
 git clone https://github.com/<you>/openminion.git && cd openminion
 git fetch origin dev && git checkout -b fix/skip-snapshot-when-current origin/dev
-git apply ../camit-pkg/upstream/fix-skip-snapshot-when-current.patch
+git apply ../camit/upstream/fix-skip-snapshot-when-current.patch
+cp ../camit/upstream/test_current_head_controls.py tests/storage/
 make dev-install && make hooks-install          # per CONTRIBUTING.md
-pytest tests/storage/test_migration_sqlite_connections.py tests/storage/test_migrations_runner.py -q
+pytest tests/storage/test_migration_sqlite_connections.py tests/storage/test_migrations_runner.py \
+  tests/storage/test_current_head_controls.py -q
+git add tests/storage/test_current_head_controls.py
 git commit -am "storage: skip pre-migration snapshot when a SQLite module is already current"
 git push -u origin fix/skip-snapshot-when-current   # open the PR against `dev`
 ```
 
-The patch was made against `dev` at `8b62705` (2026-12-11). If `dev` moved, re-run the tests before opening
+The patch was made against `dev` at `8b62705` (2026-12-11) and re-tested at `8744a8a` (2026-12-13). If `dev` moved, re-run the tests before opening
 the PR. CONTRIBUTING.md also requires the self-review in CODE_QUALITY.md; do it and paste its evidence.
 
 ---
@@ -19,7 +22,7 @@ the PR. CONTRIBUTING.md also requires the self-review in CODE_QUALITY.md; do it 
 
 **storage: skip pre-migration snapshot when a SQLite module is already current**
 
-Fixes #<issue number>
+Refs #1125
 
 ### Problem
 `MigrationRunner._migrate_impl` always calls `self.backup()` before `_apply_alembic_upgrade`. Runtime

@@ -1,10 +1,10 @@
 # OpenMinion bugs found while building Camit
 
-| Bug | Status on 2026-12-12 |
+| Bug | Status on 2026-12-13 |
 |---|---|
-| A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). Tested fix in `upstream/`; waiting for the team to confirm the scope before opening a PR. |
+| A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). **Confirmed by a maintainer.** Design, diff and test results [posted for review](https://github.com/openminion/openminion/issues/1125#issuecomment-7668007134); no PR until the scope is approved. |
 | B. Memory hit credits go to the wrong database | **Do not file.** Its root cause is already described in the comments on #1080, where a maintainer is tracking it. Comment draft below, not posted. |
-| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). No fix written. |
+| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747); no fix written. |
 | D. `output_type` schema never sent | **Do not file.** Already #853. |
 | Closure judge replaces a valid reply | **Do not file.** Already #720. Comment draft below, not posted. |
 
@@ -44,6 +44,11 @@ A bare `APIRuntime.from_config_path(...)` start and close did not add one; a run
 
 **Fix idea**: compare the current revision with the target head first; when equal, skip both the snapshot
 and the upgrade. Optionally add snapshot retention.
+
+**Checks (2026-12-13)**: `upstream/test_current_head_controls.py` holds 14 tests for the cases the maintainer listed
+(healthy, corrupt, wrong identity, incomplete metadata, a real upgrade, rollback, PostgreSQL routing). On `dev`
+at `8744a8a`, 3 fail without the patch, all of them this bug, and all 14 pass with it. No PostgreSQL server was
+available, so real PostgreSQL migration was not tested.
 
 ---
 
@@ -93,6 +98,10 @@ Request 6 is the first one after the judge answers `continue`. Ordinary later st
 **Cause (from reading the code)**: `_bounded_tool_value` in `modules/session/storage/event_writes.py` replaces
 anything at depth 6 or more before the tool result is stored, and `replay_tool_messages` in
 `modules/brain/loop/tools/transcript.py` rebuilds the conversation from those stored events.
+
+**Wider than first reported (2026-12-13)**: calling that function on `dev` (`8744a8a`) with the shape of a
+`memory.search` result shows that flat objects and lists are lost too, not only nested ones. Content
+`{"city": "Lagos"}` is stored as `{"city": "[TRUNCATED]"}`.
 
 **Impact**: an agent that recalls structured memory and is asked to continue works from `[TRUNCATED]`.
 **Workaround**: store memory content as a JSON string.
