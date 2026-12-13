@@ -2,9 +2,9 @@
 
 | Bug | Status on 2026-12-13 |
 |---|---|
-| A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). **Confirmed by a maintainer.** Design, diff and test results [posted for review](https://github.com/openminion/openminion/issues/1125#issuecomment-7668007134); no PR until the scope is approved. |
+| A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). **Confirmed by a maintainer.** [First proposal](https://github.com/openminion/openminion/issues/1125#issuecomment-7668007134), then a [smaller one after their review](https://github.com/openminion/openminion/issues/1125#issuecomment-7670129352). No PR until the scope is approved. |
 | B. Memory hit credits go to the wrong database | **Do not file.** Its root cause is already described in the comments on #1080, where a maintainer is tracking it. Comment draft below, not posted. |
-| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747); no fix written. |
+| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747). They asked to see how old and new versions handle the same saved event before choosing a fix; not done yet, no fix written. |
 | D. `output_type` schema never sent | **Do not file.** Already #853. |
 | Closure judge replaces a valid reply | **Do not file.** Already #720. Comment draft below, not posted. |
 
@@ -45,10 +45,13 @@ A bare `APIRuntime.from_config_path(...)` start and close did not add one; a run
 **Fix idea**: compare the current revision with the target head first; when equal, skip both the snapshot
 and the upgrade. Optionally add snapshot retention.
 
-**Checks (2026-12-13)**: `upstream/test_current_head_controls.py` holds 14 tests for the cases the maintainer listed
+**Checks (2026-12-13)**: `upstream/test_current_head_controls.py` holds 22 tests for the cases the maintainer listed
 (healthy, corrupt, wrong identity, incomplete metadata, a real upgrade, rollback, PostgreSQL routing). On `dev`
-at `8744a8a`, 3 fail without the patch, all of them this bug, and all 14 pass with it. No PostgreSQL server was
-available, so real PostgreSQL migration was not tested.
+at `8744a8a`, 5 fail without the patch, all of them this bug, and all 22 pass with it. OpenMinion's own
+`tests/storage` and `storage migrate` CLI tests give the same result with and without it: 427 passed, 25 skipped, and
+2 benchmark tests fail because a baseline file is not in the repo. After three `Agent.run` calls each database has 4
+snapshots on `dev` and 1 with the patch. No PostgreSQL server was available, so real PostgreSQL migration was not
+tested.
 
 ---
 
