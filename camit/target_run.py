@@ -1,5 +1,6 @@
 """Build a target agent from `module:factory`, record what it declares, run it once against the
-recorder (no tool is called), and save both. Run inside the isolated subprocess:
+recorder (no tool is called), and save both. Agents it can hand work to are run once each as well: OpenMinion
+runs a handoff through the same `Agent.run`, so a direct run shows what that agent's model receives. Run inside the isolated subprocess:
 
 python -m camit.target_run module:factory OUT_JSON
 """
@@ -54,21 +55,47 @@ def declared(agent) -> dict:
             "builtin_tools": other, "output_fields": fields, "output_schema": schema}
 
 
+def helpers_of(agent) -> list:
+    """Every agent reachable through handoffs, each once, with a unique name."""
+    found, seen, names, queue = [], {id(agent)}, set(), [agent]
+    while queue:
+        for h in getattr(queue.pop(0), "handoffs", None) or []:
+            if id(h.target) in seen:
+                continue
+            seen.add(id(h.target))
+            base = name = h.target.name or h.resolved_name()
+            n = 2
+            while name in names:
+                name, n = f"{base}-{n}", n + 1
+            names.add(name)
+            found.append((name, h.target))
+            queue.append(h.target)
+    return found
+
+
+def record(agent, prefix: str) -> dict:
+    """Run one agent once and return what it declares next to what the provider received."""
+    intended = declared(agent)
+    final = _dummy(intended["output_schema"]) if intended["output_schema"] else "done"
+    run, asked = new_run(prefix, final=final), len(APPROVALS)
+    reqs, err = run_agent(agent, "Camit audit run: reply with a short final answer.", run)
+    return {"intended": intended, "request": reqs[0] if reqs else None,
+            "all_requests": reqs + requests_for(run, "internal"), "requests": len(reqs), "error": err,
+            "approvals_requested": APPROVALS[asked:]}
+
+
 def main(target: str, out_path: str) -> None:
     module, _, factory = target.partition(":")
     agent = getattr(importlib.import_module(module), factory)()
-    intended = declared(agent)
-    final = _dummy(intended["output_schema"]) if intended["output_schema"] else "done"
-    run = new_run("target", final=final)
+    helpers = helpers_of(agent)
     try:
-        reqs, err = run_agent(agent, "Camit audit run: reply with a short final answer.", run)
+        out = {"target": target, **record(agent, "target")}
+        out["helpers"] = [{"name": name, **record(h, f"helper{i}")} for i, (name, h) in enumerate(helpers)]
     finally:
-        agent.close()
+        for a in [h for _, h in reversed(helpers)] + [agent]:
+            a.close()
     with open(out_path, "w") as f:
-        json.dump({"target": target, "intended": intended, "request": reqs[0] if reqs else None,
-                   "all_requests": reqs + requests_for(run, "internal"),
-                   "requests": len(reqs), "error": err, "approvals_requested": APPROVALS,
-                   "blocked_hosts": BLOCKED}, f)
+        json.dump({**out, "blocked_hosts": BLOCKED}, f)
 
 
 if __name__ == "__main__":

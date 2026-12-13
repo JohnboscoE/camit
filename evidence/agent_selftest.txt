@@ -9,5 +9,5 @@ PASS  tool results under 1,200 chars and unmarked
 PASS  report has code facts
 PASS  report has model summary + dropped id
 PASS  no run error
-stats: {'input_tokens': 0, 'output_tokens': 0, 'cache_read_tokens': 0, 'llm_calls': 9, 'tool_calls': 3, 'tool_errors': 0, 'duration_ms': 290442}
+stats: {'input_tokens': 0, 'output_tokens': 0, 'cache_read_tokens': 0, 'llm_calls': 9, 'tool_calls': 3, 'tool_errors': 0, 'duration_ms': 282258}
 10/10 checks passed

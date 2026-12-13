@@ -9,6 +9,7 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
 | Channel | Probe | Result |
 |---|---|---|
 | Agent instructions | 2,000 chars | cut to 640 + "...[truncated]" (model sees the marker; the developer gets no error) |
+| Helper agent's instructions (handoff) | 2,000 chars | cut to 640 when the helper runs, for both a separate `Agent` and `subagent()`; the main agent still gets the helper's first instruction line as a tool description, up to all 2,000 chars, so the loss is not visible from there |
 | Tool description | 3,000 chars | intact |
 | Tool result | 500 / 2,000 / 8,000 chars | 500 intact; others cut to 1,200 + "...[truncated]" + structured `truncation` field (`TOOL_MESSAGE_STRING_LIMIT = 1200`) |
 | Tool result, nested 6 levels | canary at the bottom | intact in the next and the last request |
@@ -24,6 +25,7 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
   parameters. OpenMinion adds a `task_update` parameter to every tool schema.
 - `READ_ONLY` tools run without approval: the auditor completed with a refuse-all approval policy and zero
   approval requests.
+- Handing work to a helper agent asks for approval first (`transfer_to_<name>`).
 - The approval callback is asked before a dangerous action; `memory.write` asks for approval, so a
   least-privilege policy can allow exactly Camit's own `camit:` keys.
 - Tool-output truncation is marked for the model with a structured field, which is good practice.

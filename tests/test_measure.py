@@ -138,3 +138,63 @@ def test_valid_priorities_drops_invented_ids():
     findings = [{"id": "instructions-cut"}, {"id": "exposure-tool-result-cap"}]
     kept, dropped = measure.valid_priorities(["instructions-cut", "made-up-id"], findings)
     assert kept == ["instructions-cut"] and dropped == ["made-up-id"]
+
+
+def fixable(fid, severity="high", fix="Shorten the instructions to under 640 characters, or put the rules that matter first."):
+    return {"id": fid, "severity": severity, "what": "w", "fix": fix}
+
+
+def test_compact_gives_the_model_the_exact_fix():
+    items = json.loads(measure.compact("m:f", [fixable("instructions-cut")], "/tmp/r.md"))["findings"]
+    assert items[0]["fix"] == fixable("x")["fix"]
+
+
+def test_compact_drops_the_least_severe_fix_before_any_finding():
+    findings = [fixable("a", fix="A" * 500), fixable("b", "info", fix="B" * 500)]
+    body = json.loads(measure.compact("m:f", findings, "/tmp/r.md"))
+    assert [("fix" in f) for f in body["findings"]] == [True, False] and body["more"] == 0
+
+
+def test_helper_findings_name_the_helper_and_skip_general_limits():
+    text = "You are a careful helper. " + "Follow every rule below. " * 30 + "Never pay without approval."
+    helper = {"name": "checker", "request": {"messages": [{"role": "system", "content": text[:640] + "\n...[truncated]"}]},
+              "intended": {"instructions": text, "tools": [{"name": "t"}]}, "error": None}
+    helper["request"]["tools"] = [{"function": {"name": "t"}}]
+    lim = {"instructions": {"delivered_chars": 640}, "tool_result": {"status": "cut", "delivered_chars": 1200}}
+    found = measure.helper_findings({"helpers": [helper]}, lim)
+    assert [f["id"] for f in found] == ["instructions-cut:checker"]
+    assert found[0]["what"].startswith("Helper agent checker") and found[0]["delivered_chars"] == 640
+    assert measure.helper_findings({}, lim) == []
+
+
+def test_a_helper_that_failed_to_run_is_reported():
+    helper = {"name": "checker", "request": None, "intended": {}, "error": "boom"}
+    assert {f["id"] for f in measure.helper_findings({"helpers": [helper]}, {})} == {
+        "no-request:checker", "run-failed:checker"}
+
+
+GOOD_RUN = {"targets": ["m:f"], "priorities": ["instructions-cut", "cap"], "dropped_priorities": [],
+            "approvals_requested": [], "error": None,
+            "summary": {"notes": "Shorten the instructions to under 640 characters; put rules that matter first."}}
+FACTS = [fixable("instructions-cut"), fixable("cap", "info", "Keep outputs short.")]
+
+
+def test_score_run_passes_a_good_run():
+    assert all(measure.score_run(GOOD_RUN, FACTS, ["m:f"]).values())
+
+
+def test_score_run_catches_each_kind_of_bad_run():
+    def failed(**change):
+        return [n for n, ok in measure.score_run({**GOOD_RUN, **change}, FACTS, ["m:f"]).items() if not ok]
+    assert failed(error="x") == ["finished without an error"]
+    assert failed(targets=[]) == ["audited exactly the targets asked for"]
+    assert failed(priorities=["cap"]) == ["listed every HIGH finding"]
+    assert failed(priorities=["cap", "instructions-cut"]) == ["most severe first"]
+    assert failed(dropped_priorities=["made-up"]) == ["invented no finding"]
+    assert failed(approvals_requested=["x"]) == ["asked for no approval"]
+    assert failed(summary={"notes": "Fix the instructions."}) == ["gave the specific fix for every HIGH finding"]
+
+
+def test_an_empty_run_passes_nothing_it_did_not_do():
+    s = measure.score_run({"error": "no key"}, [], ["m:f"])
+    assert [n for n, ok in s.items() if ok] == ["asked for no approval"]

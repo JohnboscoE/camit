@@ -20,6 +20,8 @@ examples.targets:payee_coordinator_v2: 2 finding(s), report camit-state/reports/
 examples.targets:support_ok: 2 finding(s), report camit-state/reports/examples_targets_support_ok.md
   HIGH   output-schema-not-sent: output_type fields ['answer', 'sources'] appear in no request of the run: the model is never told the reply format it is validated against.
   INFO   exposure-tool-result-cap: Any tool output longer than 1200 characters reaches the model cut (marked).
+examples.targets:support_team: 1 finding(s), report camit-state/reports/examples_targets_support_team.md
+  HIGH   instructions-cut:refund_helper: Helper agent refund_helper: Agent instructions (640 of 697 chars arrived; lost text starts: "s over 500 dollars: never approve; send them to a person.")
 examples.targets:long_tool_doc: 1 finding(s), report camit-state/reports/examples_targets_long_tool_doc.md
   INFO   exposure-tool-result-cap: Any tool output longer than 1200 characters reaches the model cut (marked).
 camit.agent:make_auditor: 1 finding(s), report camit-state/reports/camit_agent_make_auditor.md

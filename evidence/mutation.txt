@@ -1,10 +1,14 @@
 ## Mutation check: each line breaks one piece of logic on purpose; the tests must fail
-[delivered() always reports full delivery] 4 failed, 21 passed, 9 skipped in 0.31s
-[schema check also reads replayed turns] 1 failed, 24 passed, 9 skipped in 0.31s
-[model priorities not validated] 1 failed, 24 passed, 9 skipped in 0.31s
-[compact tool output limit ignored] 1 failed, 24 passed, 9 skipped in 0.30s
-[partly sent output format not reported] 1 failed, 24 passed, 9 skipped in 0.46s
-[failed run not reported] 1 failed, 24 passed, 9 skipped in 0.30s
-[network guard does not block] 1 failed, 24 passed, 9 skipped in 5.29s
-[audit with no target allowed] 1 failed, 24 passed, 9 skipped in 0.28s
-[restored] 25 passed, 9 skipped in 0.27s
+[delivered() always reports full delivery] 5 failed, 27 passed, 10 skipped in 0.61s
+[schema check also reads replayed turns] 1 failed, 31 passed, 10 skipped in 0.39s
+[model priorities not validated] 1 failed, 31 passed, 10 skipped in 0.40s
+[compact tool output limit ignored] 2 failed, 30 passed, 10 skipped in 1.28s
+[partly sent output format not reported] 1 failed, 31 passed, 10 skipped in 1.59s
+[failed run not reported] 2 failed, 30 passed, 10 skipped in 0.52s
+[exact fix not given to the model] 2 failed, 30 passed, 10 skipped in 0.46s
+[helper agents not audited] 2 failed, 30 passed, 10 skipped in 0.55s
+[run score ignores the order of severity] 1 failed, 31 passed, 10 skipped in 0.43s
+[run score accepts vague fixes] 1 failed, 31 passed, 10 skipped in 0.40s
+[network guard does not block] 1 failed, 31 passed, 10 skipped in 5.57s
+[audit with no target allowed] 1 failed, 31 passed, 10 skipped in 0.39s
+[restored] 32 passed, 10 skipped in 0.38s

@@ -24,7 +24,8 @@ INSTRUCTIONS = (
     "1. Call sdk_limits once.\n"
     "2. Call audit_target once per target the user names (module:factory).\n"
     "3. After all audits, always call submit_summary once: headline = one sentence; priorities = finding ids "
-    "copied from the tool results, most severe first; notes = plain-language cause and fix for each priority.\n"
+    "copied from the tool results, most severe first; notes = for each priority its plain cause, then its fix "
+    "from the tool result with the same numbers.\n"
     "4. Then reply: done. Only submit_summary reaches the report."
 )
 
@@ -40,7 +41,7 @@ def sdk_limits(refresh: bool = False) -> str:
 
 @tool(name="audit_target", min_scope="READ_ONLY", idempotent=True,
       description="Audit one OpenMinion agent factory (module:factory): compare what it declares with what the "
-                  "provider receives. Returns finding ids, severity and short evidence.")
+                  "provider receives. Returns finding ids, severity, short evidence and the fix.")
 def audit_target(target: str) -> str:
     result = harness.audit_target(STATE, target)
     AUDITS[target] = result

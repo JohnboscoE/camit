@@ -54,6 +54,14 @@ def test_fixed_coordinator_has_no_high_finding(state, limits):
     assert ids(state, "examples.targets:payee_coordinator_v2") == {"exposure-memory-object", "exposure-tool-result-cap"}
 
 
+def test_helper_agent_instructions_are_audited_too(state, limits):
+    found = {f["id"]: f for f in harness.audit_target(state, "examples.targets:support_team")["findings"]}
+    cut = found["instructions-cut:refund_helper"]
+    assert (cut["severity"], cut["delivered_chars"], cut["sent_chars"]) == ("high", 640, 697)
+    assert "never approve" in cut["lost_excerpt"]
+    assert "instructions-cut" not in found  # the coordinator itself is fine
+
+
 def test_failed_run_and_network_attempt_are_reported(state, limits):
     found = {f["id"]: f for f in harness.audit_target(state, "tests.bad_target:leaves_the_sandbox")["findings"]}
     assert "192.0.2.1" in found["network-blocked"]["what"]

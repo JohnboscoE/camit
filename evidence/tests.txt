@@ -1,7 +1,7 @@
 ## pytest tests (unit)
-.sssssssss........................                                       [100%]
-25 passed, 9 skipped in 0.26s
+.ssssssssss...............................                               [100%]
+32 passed, 10 skipped in 0.50s
 
 ## CAMIT_INTEGRATION=1 pytest tests
-..................................                                       [100%]
-34 passed in 468.46s (0:07:48)
+..........................................                               [100%]
+42 passed in 615.23s (0:10:15)

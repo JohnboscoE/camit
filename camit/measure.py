@@ -165,6 +165,18 @@ def by_severity(findings: list) -> list:
     return sorted(findings, key=lambda f: (SEVERITY_ORDER[f["severity"]], f["id"]))
 
 
+def helper_findings(raw: dict, limits: dict) -> list:
+    """The same checks for every agent the target can hand work to; ids end with the helper's name."""
+    out = []
+    for h in raw.get("helpers") or []:
+        found = static_findings(h["intended"], h["request"], limits, h.get("all_requests"))
+        for f in found + run_findings(h):
+            if f["id"].startswith("exposure-"):
+                continue  # general limits of this version, already listed once for the target
+            out.append({**f, "id": f"{f['id']}:{h['name']}", "what": f"Helper agent {h['name']}: {f['what']}"})
+    return out
+
+
 def run_findings(raw: dict) -> list:
     """What happened during the audit run itself: it failed, left the sandbox, or asked for approval."""
     out = []
@@ -205,20 +217,25 @@ def exposure_findings(intended: dict, limits: dict) -> list:
 
 
 def compact(target: str, findings: list, report_path: str) -> str:
-    """Short JSON for the agent: ids, severity, one-line evidence; always under COMPACT_LIMIT chars."""
-    items, shown = [], 0
-    for f in findings:
-        ev = f.get("what", "")
-        if "delivered_chars" in f:
-            ev = f"{f['delivered_chars']}/{f['sent_chars']} chars arrived"
-        items.append({"id": f["id"], "sev": f["severity"], "ev": ev[:90]})
-        body = {"target": target, "report": report_path, "findings": items, "more": len(findings) - len(items)}
-        if len(json.dumps(body)) > COMPACT_LIMIT:
-            items.pop()
-            break
-        shown += 1
-    return json.dumps({"target": target, "report": report_path, "findings": items[:shown],
-                       "more": len(findings) - shown})
+    """Short JSON for the agent: ids, severity, one-line evidence and the fix; always under COMPACT_LIMIT chars.
+    When space runs out, fixes go first, starting with the least severe finding, then whole findings."""
+    def build(shown: int, fixes: int) -> str:
+        items = []
+        for i, f in enumerate(findings[:shown]):
+            ev = f.get("what", "")
+            if "delivered_chars" in f:
+                ev = f"{f['delivered_chars']}/{f['sent_chars']} chars arrived"
+            items.append({"id": f["id"], "sev": f["severity"], "ev": ev[:90],
+                          **({"fix": f["fix"]} if i < fixes and f.get("fix") else {})})
+        return json.dumps({"target": target, "report": report_path, "findings": items,
+                           "more": len(findings) - shown})
+
+    n = len(findings)
+    for shown, fixes in [(n, k) for k in range(n, -1, -1)] + [(k, 0) for k in range(n - 1, -1, -1)]:
+        body = build(shown, fixes)
+        if len(body) <= COMPACT_LIMIT:
+            return body
+    return build(0, 0)
 
 
 def valid_priorities(priorities: list, findings: list) -> tuple[list, list]:
@@ -226,6 +243,31 @@ def valid_priorities(priorities: list, findings: list) -> tuple[list, list]:
     known = {f["id"] for f in findings}
     kept = [p for p in priorities if p in known]
     return kept, [p for p in priorities if p not in known]
+
+
+def fix_coverage(fix: str, text: str) -> float:
+    """Share of the fix's key words (numbers, and words of 5 letters or more) that appear in `text`."""
+    words = set(re.findall(r"\d+|[a-z_]{5,}", fix.lower()))
+    have = set(re.findall(r"\d+|[a-z_]{5,}", text.lower()))
+    return len(words & have) / len(words) if words else 1.0
+
+
+def score_run(out: dict, findings: list, targets: list) -> dict:
+    """Judge one auditor run with code only. `findings` are the facts the audits produced in that run."""
+    rank: dict = {}
+    for f in findings:
+        rank[f["id"]] = min(rank.get(f["id"], 9), SEVERITY_ORDER[f["severity"]])
+    high = {f["id"]: f["fix"] for f in findings if f["severity"] == "high"}
+    kept, notes = out.get("priorities") or [], (out.get("summary") or {}).get("notes") or ""
+    order = [rank[p] for p in kept if p in rank]
+    return {"finished without an error": not out.get("error"),
+            "audited exactly the targets asked for": sorted(out.get("targets") or []) == sorted(targets),
+            "listed every HIGH finding": bool(high) and set(high) <= set(kept),
+            "most severe first": bool(order) and order == sorted(order),
+            "invented no finding": bool(kept) and not out.get("dropped_priorities"),
+            "asked for no approval": not out.get("approvals_requested"),
+            "gave the specific fix for every HIGH finding":
+                bool(high) and all(fix_coverage(fix, notes) >= 0.5 for fix in high.values())}
 
 
 def render_markdown(target: str, findings: list, limits: dict, sdk_version: str, summary: dict | None = None) -> str:

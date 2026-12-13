@@ -120,7 +120,8 @@ def audit_target(state_dir: str | Path, target: str, summary: dict | None = None
         raw = h.run_entry("camit.target_run", target)
     findings = measure.static_findings(raw["intended"], raw["request"], limits["limits"],
                                       raw.get("all_requests"))
-    findings = measure.by_severity(findings + measure.run_findings(raw))
+    findings = measure.by_severity(findings + measure.run_findings(raw)
+                                   + measure.helper_findings(raw, limits["limits"]))
     reports = Path(state_dir) / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     md_path = reports / f"{slug(target)}.md"
