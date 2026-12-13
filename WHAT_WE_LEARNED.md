@@ -19,8 +19,9 @@ Feedback for the OpenMinion team, most useful first. Each item links to its issu
 - Put the decision rule first in the instructions, then the details.
 - Take structured results through a tool call, not the final reply.
 - Store memory content as a JSON string.
-- Let code produce the facts and let the model rank and explain them. In our real run the ranking was right, but
-  the model's fix advice was vaguer than the fixes the code writes.
+- Let code produce the facts and let the model rank and explain them. In five scored real runs the
+  model ranked every HIGH finding correctly each time, but gave the specific fix for all of them in only 2 of 5, even
+  though the tool result contained it. So the report prints the exact fix from code.
 
 ## Limits of this work
 

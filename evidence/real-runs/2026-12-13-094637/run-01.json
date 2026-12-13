@@ -1,0 +1,80 @@
+{
+ "started": "2026-12-13T09:46:37+01:00",
+ "seconds": 156,
+ "checks": {
+  "finished without an error": true,
+  "audited exactly the targets asked for": true,
+  "listed every HIGH finding": true,
+  "most severe first": true,
+  "invented no finding": true,
+  "asked for no approval": true,
+  "gave the specific fix for every HIGH finding": false
+ },
+ "facts": [
+  {
+   "id": "instructions-cut",
+   "severity": "high",
+   "fix": "Shorten the instructions to under 640 characters, or put the rules that matter first."
+  },
+  {
+   "id": "exposure-memory-object",
+   "severity": "medium",
+   "fix": "Store memory content as a JSON string, or act on it in the step right after recall."
+  },
+  {
+   "id": "exposure-tool-result-cap",
+   "severity": "info",
+   "fix": "Keep tool outputs under 1200 characters; save long results to a file and return a short summary."
+  },
+  {
+   "id": "output-schema-not-sent",
+   "severity": "high",
+   "fix": "Describe the exact JSON reply format in the instructions (within the instructions limit), or validate the reply yourself."
+  },
+  {
+   "id": "exposure-tool-result-cap",
+   "severity": "info",
+   "fix": "Keep tool outputs under 1200 characters; save long results to a file and return a short summary."
+  },
+  {
+   "id": "instructions-cut:refund_helper",
+   "severity": "high",
+   "fix": "Shorten the instructions to under 640 characters, or put the rules that matter first."
+  }
+ ],
+ "result": {
+  "targets": [
+   "examples.targets:payee_coordinator_v1",
+   "examples.targets:support_ok",
+   "examples.targets:support_team"
+  ],
+  "summary": {
+   "headline": "Audit findings for examples.targets:payee_coordinator_v1, support_ok, and support_team",
+   "priorities": [
+    "instructions-cut",
+    "output-schema-not-sent",
+    "instructions-cut:refund_helper",
+    "exposure-memory-object",
+    "exposure-tool-result-cap"
+   ],
+   "notes": "instructions-cut (payee_coordinator_v1): Instructions length reached 640 of 680 chars, exceeding advisable limits. Fix: Shorten instructions under 640 chars or prioritize key rules.\noutput-schema-not-sent (support_ok): output_type fields ['answer', 'sources'] missing from requests. Fix: Specify exact JSON reply format in instructions or add validation.\ninstructions-cut:refund_helper (support_team): Instructions length exceeded 640 of 697 chars. Fix: Shorten instructions or prioritize essential parts.\nexposure-memory-object (payee_coordinator_v1): Recalled memory with object content risks truncation in output. Fix: Store memory as JSON string or handle immediately after recall.\nexposure-tool-result-cap (all): Tool outputs longer than 1200 chars are truncated. Fix: Keep tool outputs under 1200 chars or save long results to files with summaries."
+  },
+  "priorities": [
+   "instructions-cut",
+   "output-schema-not-sent",
+   "instructions-cut:refund_helper",
+   "exposure-memory-object",
+   "exposure-tool-result-cap"
+  ],
+  "dropped_priorities": [],
+  "approvals_requested": [],
+  "error": null,
+  "final_reply": "openminion: The audit revealed issues in the three targets mainly regarding instruction length exceeding safe limits, output schema inconsistencies, and risks of memory exposure due to handling of recalled content. Fixes include shortening instructions, aligning output schema with requests, converting recalled memory to JSON strings early, and capping tool output length to safe limits.",
+  "stats": "{'input_tokens': 21982, 'output_tokens': 1284, 'cache_read_tokens': 4608, 'llm_calls': 8, 'tool_calls': 4, 'tool_errors': 0, 'duration_ms': 138095}",
+  "reports": [
+   "~/camit-state/reports/examples_targets_payee_coordinator_v1.md",
+   "~/camit-state/reports/examples_targets_support_ok.md",
+   "~/camit-state/reports/examples_targets_support_team.md"
+  ]
+ }
+}
