@@ -1,8 +1,7 @@
 # Camit
 
 **An OpenMinion agent that audits other OpenMinion agents for context loss: it checks what actually reaches
-the model.** Built with the OpenMinion 0.1 Python SDK for Cortensor Hackathon #5. Rules and scope for anyone
-continuing this work: [CAMIT.md](CAMIT.md).
+the model.** Built with the OpenMinion 0.1 Python SDK for Cortensor Hackathon #5.
 
 Project page, where you can paste your own instructions and see what gets cut: https://camit.vercel.app
 
@@ -153,3 +152,7 @@ Reports are written as Markdown and JSON to `$CAMIT_STATE/reports/` (`camit-stat
 
 agent-canary-tokens plants canaries to detect data leaking out of an agent; Camit checks context going in.
 Observability tools show traces if you look; Camit asserts, per channel, that what you declared arrived.
+
+## License
+
+[MIT](LICENSE)
