@@ -21,10 +21,28 @@ index c10fdc5..0eb3753 100644
              "success": self.success,
              "rolled_back": self.rolled_back,
 diff --git a/src/openminion/modules/storage/migrations/runner.py b/src/openminion/modules/storage/migrations/runner.py
-index 9144ba1..664dcb8 100644
+index 9144ba1..b49830c 100644
 --- a/src/openminion/modules/storage/migrations/runner.py
 +++ b/src/openminion/modules/storage/migrations/runner.py
-@@ -271,24 +271,29 @@ class MigrationRunner:
+@@ -28,6 +28,7 @@ from openminion.modules.storage.migrations.models import (
+     DbState,
+     MigrationReport,
+     RehydrateReport,
++    VerificationReport,
+ )
+ from openminion.modules.storage.migrations.meta_rows import rows_to_meta
+ from openminion.modules.storage.migrations.postgres_schema import (
+@@ -99,6 +100,9 @@ class MigrationRunner:
+             if alembic_script_location is not None
+             else discovered_script_location
+         )
++        self._uses_bundled_scripts = (
++            alembic_ini_path is None and alembic_script_location is None
++        )
+         self.default_backup_mode = default_backup_mode
+         self.sqlite3_bin = sqlite3_bin
+         self.target_user_version = target_user_version
+@@ -271,24 +275,34 @@ class MigrationRunner:
                      f"found {before.application_id}"
                  )
  
@@ -33,9 +51,15 @@ index 9144ba1..664dcb8 100644
 +                None if self._sqlite_is_current(before, target) else self.backup()
 +            )
  
-             verification = self.verify(level="quick")
-+            if backup_artifact is None and not verification.ok:
-+                backup_artifact = self.backup()
+-            verification = self.verify(level="quick")
++            verification: VerificationReport | None = None
++            try:
++                verification = self.verify(level="quick")
++            finally:
++                # A current database that fails or cannot finish verification still
++                # leaves the recovery artifact before the outcome is reported.
++                if backup_artifact is None and not (verification and verification.ok):
++                    backup_artifact = self.backup()
              success = False
              rolled_back = False
              error: str | None = None
@@ -63,25 +87,35 @@ index 9144ba1..664dcb8 100644
                      restore_snapshot(
                          snapshot_path=Path(backup_artifact.snapshot_path),
                          target_db_path=self.db_path,
-@@ -315,6 +320,22 @@ class MigrationRunner:
+@@ -315,6 +329,32 @@ class MigrationRunner:
              telemetry.error = report.error
              return report
  
 +    def _sqlite_is_current(self, before: DbState, target: str) -> bool:
-+        """True only when migrating to head would change nothing but its timestamp."""
-+        if target != "head" or before.user_version != self.target_user_version:
++        """Whether a bundled module at head has only ``last_migrated_at`` to rewrite.
++
++        Bundled ``env.py`` files only call ``run_module_env``. Supplied scripts and
++        verifier hooks may write anything, so those runners always back up first.
++        """
++        if (
++            target != "head"
++            or not self._uses_bundled_scripts
++            or self.verifier_hook is not None
++            or before.alembic_revision is None
++            or before.user_version != self.target_user_version
++            or not before.application_id_matches
++            or before.om_meta.get("module_id") != self.module_id
++            or before.om_meta.get("schema_head") != before.alembic_revision
++            or "last_migrated_at" not in before.om_meta
++        ):
 +            return False
 +        try:
 +            head = self._resolve_target_revision(target)
-+        except Exception:  # noqa: BLE001 - the upgrade path reports broken scripts
++        except Exception:  # noqa: BLE001 - the upgrade reads the same scripts and reports it
 +            return False
-+        return (
-+            before.application_id_matches
-+            and before.alembic_revision == head
-+            and before.om_meta.get("module_id") == self.module_id
-+            and before.om_meta.get("schema_head") == head
-+            and "last_migrated_at" in before.om_meta
-+        )
++        with closing(sqlite3.connect(str(self.db_path))) as conn:
++            revisions = conn.execute("SELECT version_num FROM alembic_version")
++            return revisions.fetchall() == [(head,)]
 +
      def verify(self, *, level: str = "quick"):
          with self._instrument_operation("verify") as telemetry:
