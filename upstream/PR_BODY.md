@@ -9,18 +9,18 @@ cp ../camit/upstream/test_current_head_controls.py tests/storage/
 make dev-install && make hooks-install          # per CONTRIBUTING.md
 pytest tests/storage -q
 git add tests/storage/test_current_head_controls.py
-git commit -am "storage: skip the pre-migration snapshot when a SQLite module is already current"
+git commit -am "storage: add an opt-in skip of the pre-migration snapshot when a SQLite module is already current"
 git push -u origin fix/skip-snapshot-when-current   # open the PR against `dev`
 ```
 
-The patch was made and tested against `dev` at `9d06c02` (2026-12-14). If `dev` moved, re-run the tests before opening
+The patch was made and tested against `dev` at `6a5726a` (2026-12-16). If `dev` moved, re-run the tests before opening
 the PR. CONTRIBUTING.md also requires the self-review in CODE_QUALITY.md; do it and paste its evidence.
 
 ---
 
 # PR body
 
-**storage: skip the pre-migration snapshot when a SQLite module is already current**
+**storage: add an opt-in skip of the pre-migration snapshot when a SQLite module is already current**
 
 Refs #1125
 
@@ -30,30 +30,34 @@ migrates `policy` and the authored-tools store to `head`, so a database that is 
 `<db>.bak/` each time. Nothing prunes the copies.
 
 ### Change
-`_sqlite_is_current` decides whether a bundled module at `head` has only `last_migrated_at` left to rewrite. If so,
-`_migrate_impl` skips the backup and the upgrade and continues through the existing verification, report and telemetry
-code. It says yes only when the only `alembic_version` row is the head, and `schema_head`, `module_id`,
-`application_id` and `user_version` match. Runners with supplied scripts, a verifier hook or no
-`target_user_version` never skip, because those can write anything.
+`MigrationRunner` takes `skip_if_current: bool = False`. With it off, which is the default, `_migrate_impl` runs the
+existing order: backup, verify, upgrade, metadata, verify. No caller in this change turns it on.
 
-Failures at head keep their existing result: the same report or exception, a backup, and rollback. If verification
-fails or raises, the backup is taken before the outcome is reported.
+With it on, `_sqlite_is_current` decides whether a bundled module at `head` has only `last_migrated_at` left to rewrite:
+the only `alembic_version` row is the head, and `schema_head`, `module_id`, `application_id` and `user_version` match.
+Runners with supplied scripts, a verifier hook or no `target_user_version` never skip. A database that qualifies is
+verified first. If that passes, the run is reported without a backup or an upgrade. If it fails or raises, the backup is
+taken next and the default path continues. `MigrationReport` is not changed, and no exception is caught.
 
-### Differences to approve
-1. `MigrationReport.backup` is `None`, and `null` in `to_dict()`, when a current database passes verification.
-2. The first `quick_check` runs before the backup when a bundled module looks current. If it fails or raises, the
-   `verify` and `backup` telemetry events swap order.
-3. `env.py` does not run and `last_migrated_at` is not rewritten when nothing is pending.
+### Differences with the option on, to approve
+1. The report names no backup file: `snapshot_path=""`, `mode="not-taken"`.
+2. No `backup` telemetry event in that case.
+3. Verification runs before the backup when the database looks current, so `verify` comes before `backup`.
+4. `env.py` does not run and `last_migrated_at` is not rewritten.
+5. A backup that would fail is not attempted when a current database passes verification.
+6. Unreadable bundled scripts raise before any backup, instead of a failed report after one.
+7. When verification raises and then the backup raises, the `BackupError` carries the verification error as `__context__`.
+8. Which callers turn the option on, if any.
 
 The PostgreSQL path is not changed.
 
 ### Validation
-- `tests/storage/test_current_head_controls.py`: 76 pass; 23 fail without the change: 22 because `dev` takes a backup
-  or rewrites a current database, and 1 because it checks the swapped event order in difference 2.
-- Six faults at head, through five consumers each: the same result, database, backups and set of telemetry events with
-  the skip on and off.
-- Each of the 17 modules through its own `run_migrations`: no backup at head, and the skipped work changes only
-  `last_migrated_at`.
+- `tests/storage/test_current_head_controls.py`: 122 pass. On `dev`, the 23 tests that use only the default path pass
+  too; the other 99 fail because `dev` has no such option.
+- Ten faults at head, through five consumers each, with the option off and on: telemetry events compared in order, and
+  every difference in result, database and backups listed.
+- Each of the 17 modules through its own `run_migrations`: the default still backs up and rewrites only
+  `last_migrated_at`; with the option on, nothing changes and no backup is taken.
 - `tests/storage`, the `storage migrate` CLI tests and the wallet policy tests: same result with and without the change
   (444 passed, 25 skipped, 2 failed because `docs/trackers/artifacts/storage-benchmarks/baseline.json` is not in the repo).
 - Not run against a PostgreSQL server.

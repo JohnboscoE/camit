@@ -1,5 +1,10 @@
-"""Controls for skipping the snapshot when a SQLite module is already current (#1125)."""
+"""Controls for the opt-in skip of the snapshot at a current SQLite head (#1125).
 
+The default keeps the existing order: backup, verify, upgrade, metadata, verify. The
+tests in the first section pass no new argument, so they also run unchanged on ``dev``.
+"""
+
+import dataclasses
 import importlib
 import json
 import re
@@ -16,8 +21,14 @@ from openminion.modules.storage.migrations import MigrationRunner
 from openminion.modules.storage.migrations import runner as runner_module
 from openminion.modules.storage.migrations.alembic import discover_module_alembic_paths
 from openminion.modules.storage.migrations.errors import (
+    BackupError,
     DbIdentityError,
     MigrationApplyError,
+)
+from openminion.modules.storage.migrations.models import (
+    BackupArtifact,
+    Finding,
+    MigrationReport,
 )
 from openminion.modules.storage.migrations.module_ids import get_module_application_id
 from openminion.modules.storage.runtime.module_ops import StorageModuleOps
@@ -26,6 +37,9 @@ from tests.storage.test_module_alembic_onboarding import (
     MODULE_IMPORT_PATHS,
     ONBOARDED_MODULES,
 )
+
+STAMP = "UPDATE om_meta SET value='old' WHERE key='last_migrated_at'"
+OPTION = {"skip_if_current": True}
 
 
 def _runner(tmp_path: Path, module: str, **kwargs) -> MigrationRunner:
@@ -44,8 +58,26 @@ def _runner(tmp_path: Path, module: str, **kwargs) -> MigrationRunner:
     )
 
 
+def _opted_in(tmp_path: Path, module: str, **kwargs) -> MigrationRunner:
+    return _runner(tmp_path, module, **OPTION, **kwargs)
+
+
+def _opt_in_everywhere(monkeypatch) -> None:
+    """What a caller that builds its own runner would see if it turned the option on."""
+    init = MigrationRunner.__init__
+
+    def opted_in(self, *args, **kwargs):
+        init(self, *args, **{**OPTION, **kwargs})
+
+    monkeypatch.setattr(MigrationRunner, "__init__", opted_in)
+
+
 def _snaps(tmp_path: Path) -> list[Path]:
     return sorted((tmp_path / "snapshots").rglob("*.sqlite"))
+
+
+def _count(root: Path) -> int:
+    return len(list(root.rglob("*.sqlite")))
 
 
 def _sql(path: Path, *statements: str):
@@ -63,6 +95,14 @@ def _dump(path: Path) -> object:
         return path.read_bytes()
 
 
+def _migrations(module: str):
+    default = f"openminion.modules.{module}.storage.migrations"
+    paths = MODULE_IMPORT_PATHS | {
+        "commerce": "openminion.tools.commerce.storage.migrations"
+    }
+    return importlib.import_module(paths.get(module, default))
+
+
 class _Hook(NoopStorageTelemetryHook):
     def __init__(self):
         self.ends = []
@@ -73,10 +113,73 @@ class _Hook(NoopStorageTelemetryHook):
         self.ends.append((operation, success, error))
 
 
+def _ops(db: Path) -> StorageModuleOps:
+    return StorageModuleOps(
+        module_id="policy",
+        db_path=db,
+        module_application_id=get_module_application_id("policy"),
+        target_user_version=0,
+    )
+
+
+# The default is the existing order. No test here passes the new argument.
+
+
 @pytest.mark.parametrize("module", ["policy", "authoring", "secret"])
-def test_healthy_current_head_takes_no_snapshot_and_reports_no_backup(tmp_path, module):
+def test_default_backs_up_a_current_database_on_every_run(tmp_path, module):
     hook = _Hook()
     runner = _runner(tmp_path, module, telemetry_hook=hook)
+    reports = [runner.migrate(target="head") for _ in range(3)]
+    assert all(report.success for report in reports)
+    assert len(_snaps(tmp_path)) == 3
+    assert all(Path(report.backup.snapshot_path).is_file() for report in reports)
+    assert [operation for operation, *_ in hook.ends] == [
+        "backup",
+        "verify",
+        "verify",
+        "migrate",
+    ] * 3
+
+
+@pytest.mark.parametrize("module", [*ONBOARDED_MODULES, "commerce"])
+def test_default_module_caller_backs_up_and_rewrites_the_timestamp(tmp_path, module):
+    db, run = tmp_path / f"{module}.db", _migrations(module).run_migrations
+    run(db)
+    _sql(db, "CREATE TABLE kept (n)", "INSERT INTO kept VALUES (1)", STAMP)
+    before, taken = _dump(db), _count(tmp_path)
+    run(db)
+    assert _count(tmp_path) == taken + 1
+    assert _dump(db) != before
+    _sql(db, STAMP)
+    assert _dump(db) == before  # only last_migrated_at was rewritten
+
+
+def test_default_envelope_and_failed_verification_order(tmp_path, monkeypatch):
+    db = tmp_path / "policy.db"
+    db.touch()
+    hook = _Hook()
+    monkeypatch.setattr(runner_module, "NoopStorageTelemetryHook", lambda: hook)
+    ops = _ops(db)
+    for envelope in (ops.migrate_envelope(), ops.migrate_envelope()):
+        assert envelope.ok and Path(envelope.data["backup"]["snapshot_path"]).is_file()
+    _corrupt_index(db, monkeypatch)
+    hook.ends.clear()
+    assert ops.migrate_envelope().ok is False
+    assert [operation for operation, *_ in hook.ends][:2] == ["backup", "verify"]
+
+
+def test_report_backup_field_is_unchanged():
+    (field,) = [f for f in dataclasses.fields(MigrationReport) if f.name == "backup"]
+    assert field.type in ("BackupArtifact", BackupArtifact)
+
+
+# With the option on: a healthy current database is verified and not copied.
+
+
+@pytest.mark.parametrize("module", ["policy", "authoring", "secret"])
+def test_option_healthy_current_head_takes_no_snapshot(tmp_path, module):
+    hook = _Hook()
+    runner = _opted_in(tmp_path, module, telemetry_hook=hook)
     first = runner.migrate(target="head")
     before = runner.db_path.read_bytes()
     hook.ends.clear()
@@ -84,40 +187,100 @@ def test_healthy_current_head_takes_no_snapshot_and_reports_no_backup(tmp_path, 
     assert first.success and second.success and third.success
     assert len(_snaps(tmp_path)) == 1
     assert runner.db_path.read_bytes() == before
-    assert second.to_dict().keys() == first.to_dict().keys()
-    assert first.backup is not None and first.to_dict()["backup"]["snapshot_path"]
-    assert second.backup is None and second.to_dict()["backup"] is None
-    assert (
-        hook.ends == [("verify", True, None), ("migrate", True, None)] * 2
-    )  # one outcome each, no backup event
+    assert Path(first.backup.snapshot_path).is_file()
+    assert hook.ends == [("verify", True, None), ("migrate", True, None)] * 2
     assert (
         second.verification.ok
         and second.after.alembic_revision == first.after.alembic_revision
     )
 
 
-def test_corrupt_current_head_is_not_reported_as_success(tmp_path):
-    runner = _runner(tmp_path, "policy")
+def test_option_report_keeps_its_shape_and_names_no_snapshot(tmp_path):
+    runner = _opted_in(tmp_path, "policy")
+    first, second = runner.migrate(target="head"), runner.migrate(target="head")
+    assert isinstance(second.backup, BackupArtifact)
+    assert second.backup.snapshot_path == "" and second.backup.mode == "not-taken"
+    old, new = first.to_dict(), json.loads(json.dumps(second.to_dict()))
+    assert old.keys() == new.keys() and old["backup"].keys() == new["backup"].keys()
+    assert new["backup"]["schema_head"] == first.after.alembic_revision
+
+
+def test_option_envelope_reports_the_artifact_without_a_file(tmp_path, monkeypatch):
+    db = tmp_path / "policy.db"
+    db.touch()
+    _opt_in_everywhere(monkeypatch)
+    ops = _ops(db)
+    first, second = ops.migrate_envelope(), ops.migrate_envelope()
+    assert first.ok and Path(first.data["backup"]["snapshot_path"]).is_file()
+    assert second.ok and second.data["backup"]["snapshot_path"] == ""
+    assert second.data["backup"]["mode"] == "not-taken"
+
+
+def test_option_verified_migrate_uses_the_same_rule(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
+    report = _opted_in(tmp_path, "policy").migrate_with_verify(target="head")
+    assert report.success and report.backup.snapshot_path == ""
+    assert len(_snaps(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("module", [*ONBOARDED_MODULES, "commerce"])
+def test_option_module_caller_at_head_changes_nothing(tmp_path, monkeypatch, module):
+    db, run = tmp_path / f"{module}.db", _migrations(module).run_migrations
+    run(db)
+    _sql(db, "CREATE TABLE kept (n)", "INSERT INTO kept VALUES (1)", STAMP)
+    before, taken = _dump(db), _count(tmp_path)
+    _opt_in_everywhere(monkeypatch)
+    run(db)
+    assert _dump(db) == before and _count(tmp_path) == taken
+
+
+def test_storage_migrate_command_never_skips_even_with_the_option(
+    tmp_path, monkeypatch
+):
+    from openminion.cli.commands.storage import _make_runner, _run_migrate_apply
+
+    db = tmp_path / "policy.db"
+    _migrations("policy").run_migrations(db)
+    taken = _count(tmp_path)
+    _opt_in_everywhere(monkeypatch)
+    for verify_after in (False, True):
+        runner = _make_runner("policy", str(db))
+        assert runner.skip_if_current and runner.target_user_version is None
+        result = _run_migrate_apply(
+            "policy", runner, verify_after=verify_after, as_json=True
+        )
+        assert result["success"] is True
+    assert _count(tmp_path) == taken + 2
+
+
+def test_option_postgres_never_reaches_the_sqlite_check(tmp_path, monkeypatch):
+    runner = _opted_in(tmp_path, "policy")
+    runner.backend_type = "postgres"
+    sentinel = type("R", (), {"success": True, "error": None})()
+    monkeypatch.setattr(runner, "_migrate_postgres", lambda **_: sentinel)
+    monkeypatch.setattr(
+        runner, "_sqlite_is_current", lambda *_: pytest.fail("sqlite path")
+    )
+    assert runner.migrate(target="head") is sentinel
+
+
+# With the option on: anything that is not a healthy current database keeps the
+# existing path.
+
+
+def test_option_corrupt_current_head_is_not_reported_as_success(tmp_path):
+    runner = _opted_in(tmp_path, "policy")
     assert runner.migrate(target="head").success
-    page = _sql(runner.db_path, "PRAGMA page_size")[0][0]
-    root = _sql(
-        runner.db_path,
-        "SELECT rootpage FROM sqlite_master WHERE type='index' AND rootpage>2 ORDER BY rootpage DESC LIMIT 1",
-    )[0][0]
-    raw = bytearray(runner.db_path.read_bytes())
-    raw[(root - 1) * page : (root - 1) * page + 64] = b"\xff" * 64
-    runner.db_path.write_bytes(raw)
+    _corrupt_index(runner.db_path, None)
     assert runner.verify(level="quick").ok is False
     report = runner.migrate(target="head")
-    assert report.success is False and report.error
-    assert len(_snaps(tmp_path)) == 2  # unchanged path: snapshot first
+    assert report.success is False and report.error and report.rolled_back is True
+    assert len(_snaps(tmp_path)) == 2
 
 
-def test_failing_module_verifier_at_head_is_not_reported_as_success(tmp_path):
-    from openminion.modules.storage.migrations.models import Finding
-
-    assert _runner(tmp_path, "policy").migrate(target="head").success
-    strict = _runner(
+def test_option_failing_module_verifier_is_not_reported_as_success(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
+    strict = _opted_in(
         tmp_path,
         "policy",
         verifier_hook=lambda _c: [Finding(severity="fatal", code="x", message="x")],
@@ -126,8 +289,8 @@ def test_failing_module_verifier_at_head_is_not_reported_as_success(tmp_path):
     assert report.success is False and report.rolled_back is True
 
 
-def test_wrong_identity_at_head_is_refused_without_snapshot(tmp_path):
-    runner = _runner(tmp_path, "policy")
+def test_option_wrong_identity_is_refused_without_snapshot(tmp_path):
+    runner = _opted_in(tmp_path, "policy")
     assert runner.migrate(target="head").success
     _sql(runner.db_path, "PRAGMA application_id=12345")
     with pytest.raises(DbIdentityError):
@@ -147,8 +310,8 @@ def test_wrong_identity_at_head_is_refused_without_snapshot(tmp_path):
         "PRAGMA user_version=9",
     ],
 )
-def test_incomplete_metadata_at_head_is_still_reconciled(tmp_path, damage):
-    runner = _runner(tmp_path, "policy")
+def test_option_incomplete_metadata_is_still_reconciled(tmp_path, damage):
+    runner = _opted_in(tmp_path, "policy")
     good = runner.migrate(target="head").after
     _sql(runner.db_path, damage)
     report = runner.migrate(target="head")
@@ -163,151 +326,140 @@ def test_incomplete_metadata_at_head_is_still_reconciled(tmp_path, damage):
     assert runner.migrate(target="head").success
 
 
-def test_target_user_version_is_still_applied(tmp_path):
-    assert _runner(tmp_path, "policy").migrate(target="head").success
-    report = _runner(tmp_path, "policy", target_user_version=7).migrate(target="head")
-    assert (
-        report.success and report.after.user_version == 7 and len(_snaps(tmp_path)) == 2
-    )
+def test_option_target_user_version_is_still_applied(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
+    report = _opted_in(tmp_path, "policy", target_user_version=7).migrate(target="head")
+    assert report.success and report.after.user_version == 7
+    assert len(_snaps(tmp_path)) == 2
 
 
-def test_runner_without_a_target_user_version_keeps_the_existing_path(tmp_path):
-    assert _runner(tmp_path, "policy").migrate(target="head").success
+def test_option_runner_without_a_target_user_version_backs_up(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
     _sql(tmp_path / "policy.db", "PRAGMA user_version=9")
-    report = _runner(tmp_path, "policy", target_user_version=None).migrate(
+    report = _opted_in(tmp_path, "policy", target_user_version=None).migrate(
         target="head"
     )
-    assert report.success and report.backup is not None and len(_snaps(tmp_path)) == 2
+    assert report.success and Path(report.backup.snapshot_path).is_file()
     assert report.after.user_version == 0  # the module's env.py still reconciles it
+    assert len(_snaps(tmp_path)) == 2
 
 
-def test_revision_unknown_to_the_scripts_is_not_reported_as_success(tmp_path):
-    assert _runner(tmp_path, "policy").migrate(target="head").success
-    _sql(
-        tmp_path / "policy.db",
-        "UPDATE alembic_version SET version_num='9999_gone'",
-        "UPDATE om_meta SET value='9999_gone' WHERE key='schema_head'",
-    )
+def test_option_revision_unknown_to_the_scripts_is_not_reported_as_success(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
+    _unknown_revision(tmp_path / "policy.db", None)
     for target in ("head", "9999_gone"):
-        report = _runner(tmp_path, "policy").migrate(target=target)
+        report = _opted_in(tmp_path, "policy").migrate(target=target)
         assert report.success is False and report.error and report.rolled_back is True
 
 
-def test_broken_script_directory_at_head_is_reported_by_the_upgrade(tmp_path):
-    assert _runner(tmp_path, "policy").migrate(target="head").success
-    report = _runner(
+def test_option_second_revision_row_is_not_reported_as_success(tmp_path):
+    runner = _opted_in(tmp_path, "policy")
+    assert runner.migrate(target="head").success
+    _second_revision_row(runner.db_path, None)
+    report = runner.migrate(target="head")
+    assert report.success is False and report.rolled_back is True
+
+
+def test_option_supplied_script_directory_is_reported_by_the_upgrade(tmp_path):
+    assert _opted_in(tmp_path, "policy").migrate(target="head").success
+    report = _opted_in(
         tmp_path, "policy", alembic_script_location=tmp_path / "missing"
     ).migrate(target="head")
     assert report.success is False and report.error and report.rolled_back is True
 
 
-def test_verified_migrate_at_head_uses_the_same_rule(tmp_path):
-    assert _runner(tmp_path, "policy").migrate(target="head").success
-    report = _runner(tmp_path, "policy").migrate_with_verify(target="head")
-    assert report.success and report.backup is None and len(_snaps(tmp_path)) == 1
+def test_option_supplied_env_still_runs_after_a_backup(tmp_path):
+    scripts = tmp_path / "scripts"
+    shutil.copytree(discover_module_alembic_paths("policy")[1], scripts)
+    with (scripts / "env.py").open("a") as env:
+        env.write(
+            "\nimport sqlite3\nfrom alembic import context\n"
+            "url = context.config.get_main_option('sqlalchemy.url')\n"
+            "with sqlite3.connect(url.removeprefix('sqlite:///')) as conn:\n"
+            "    conn.execute('CREATE TABLE IF NOT EXISTS env_runs (n)')\n"
+            "    conn.execute('INSERT INTO env_runs VALUES (1)')\n"
+        )
+    for expected in (1, 2):
+        report = _opted_in(tmp_path, "policy", alembic_script_location=scripts).migrate(
+            target="head"
+        )
+        assert report.success and Path(report.backup.snapshot_path).is_file()
+        assert _sql(tmp_path / "policy.db", "SELECT count(*) FROM env_runs") == [
+            (expected,)
+        ]
+    assert len(_snaps(tmp_path)) == 2
 
 
-def test_real_upgrade_takes_exactly_one_snapshot_of_the_old_revision(tmp_path):
-    runner = _runner(tmp_path, "policy")
+@pytest.mark.parametrize("revision", ["0001_baseline", "head"])
+def test_option_writing_hook_runs_after_the_backup(tmp_path, revision):
+    assert _opted_in(tmp_path, "policy").migrate(target=revision).success
+
+    def hook(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS hook_wrote (n)")
+        return []
+
+    report = _opted_in(tmp_path, "policy", verifier_hook=hook).migrate(target="head")
+    query = "SELECT name FROM sqlite_master WHERE name='hook_wrote'"
+    assert report.success and _sql(tmp_path / "policy.db", query)
+    assert _sql(Path(report.backup.snapshot_path), query) == []
+
+
+@pytest.mark.parametrize("revision", ["0001_baseline", "head"])
+def test_option_raising_hook_still_leaves_a_backup(tmp_path, revision):
+    assert _opted_in(tmp_path, "policy").migrate(target=revision).success
+    before = _dump(tmp_path / "policy.db")
+
+    def hook(conn):
+        raise RuntimeError("hook failed")
+
+    with pytest.raises(RuntimeError, match="hook failed"):
+        _opted_in(tmp_path, "policy", verifier_hook=hook).migrate(target="head")
+    snapshots = _snaps(tmp_path)
+    assert len(snapshots) == 2 and before in [_dump(path) for path in snapshots]
+
+
+def test_option_real_upgrade_takes_exactly_one_snapshot_of_the_old_revision(tmp_path):
+    runner = _opted_in(tmp_path, "policy")
     assert runner.migrate(target="0001_baseline").success
-    n = len(_snaps(tmp_path))
+    taken = len(_snaps(tmp_path))
     report = runner.migrate(target="head")
-    assert (
-        report.success
-        and report.after.alembic_revision == "0002_blockchain_confirmations"
-    )
-    new = _snaps(tmp_path)
-    assert len(new) == n + 1 and report.backup.snapshot_path
+    assert report.success
+    assert report.after.alembic_revision == "0002_blockchain_confirmations"
+    assert len(_snaps(tmp_path)) == taken + 1
     assert _sql(
         Path(report.backup.snapshot_path), "SELECT version_num FROM alembic_version"
     ) == [("0001_baseline",)]
 
 
-def test_failed_upgrade_rolls_back_to_the_old_revision(tmp_path, monkeypatch):
-    runner = _runner(tmp_path, "policy")
+@pytest.mark.parametrize("option", [False, True])
+def test_pending_upgrade_order_and_restored_content(tmp_path, monkeypatch, option):
+    hook = _Hook()
+    kwargs = OPTION if option else {}
+    runner = _runner(tmp_path, "policy", telemetry_hook=hook, **kwargs)
     assert runner.migrate(target="0001_baseline").success
-    real = runner._apply_alembic_upgrade
+    before = _dump(runner.db_path)
+    hook.ends.clear()
+    real = runner._update_metadata_after_migration
 
-    def fail(**kwargs):
-        real(**kwargs)
+    def fail(**kw):
+        real(**kw)
         raise MigrationApplyError("forced")
 
-    monkeypatch.setattr(runner, "_apply_alembic_upgrade", fail)
+    monkeypatch.setattr(runner, "_update_metadata_after_migration", fail)
     report = runner.migrate(target="head")
-    assert (
-        report.success is False
-        and report.rolled_back is True
-        and report.backup.snapshot_path
-    )
-    assert runner.detect().alembic_revision == "0001_baseline"
+    assert report.success is False and report.rolled_back is True
+    assert _dump(runner.db_path) == before
+    assert [operation for operation, *_ in hook.ends] == [
+        "backup",
+        "verify",
+        "verify",
+        "migrate",
+    ]
 
 
-def test_postgres_never_reaches_the_sqlite_check(tmp_path, monkeypatch):
-    runner = _runner(tmp_path, "policy")
-    runner.backend_type = "postgres"
-    sentinel = type("R", (), {"success": True, "error": None})()
-    monkeypatch.setattr(runner, "_migrate_postgres", lambda **_: sentinel)
-    monkeypatch.setattr(
-        runner,
-        "_sqlite_is_current",
-        lambda *_: pytest.fail("sqlite path"),
-        raising=False,
-    )
-    assert runner.migrate(target="head") is sentinel
-
-
-def test_migrate_envelope_reports_null_when_no_backup_was_taken(tmp_path):
-    db = tmp_path / "policy.db"
-    db.touch()
-    ops = StorageModuleOps(
-        module_id="policy",
-        db_path=db,
-        module_application_id=get_module_application_id("policy"),
-        snapshot_root=tmp_path / "snapshots",
-        target_user_version=0,
-    )
-    first, second = ops.migrate_envelope(), ops.migrate_envelope()
-    assert first.ok and Path(first.data["backup"]["snapshot_path"]).is_file()
-    assert second.ok and json.loads(json.dumps(second.data))["backup"] is None
-
-
-# What is skipped at head, checked through each module's own run_migrations.
-
-
-def _without_skip(monkeypatch) -> None:
-    """Run the existing order: backup, verify, upgrade, metadata, verify."""
-    monkeypatch.setattr(
-        MigrationRunner, "_sqlite_is_current", lambda *_: False, raising=False
-    )
-
-
-def _migrations(module: str):
-    default = f"openminion.modules.{module}.storage.migrations"
-    paths = MODULE_IMPORT_PATHS | {
-        "commerce": "openminion.tools.commerce.storage.migrations"
-    }
-    return importlib.import_module(paths.get(module, default))
-
-
-@pytest.mark.parametrize("module", [*ONBOARDED_MODULES, "commerce"])
-def test_module_caller_at_head_skips_only_the_timestamp(tmp_path, monkeypatch, module):
-    db, run = tmp_path / f"{module}.db", _migrations(module).run_migrations
-    stamp = "UPDATE om_meta SET value='old' WHERE key='last_migrated_at'"
-    run(db)
-    _sql(db, "CREATE TABLE kept (n)", "INSERT INTO kept VALUES (1)", stamp)
-    before, taken = _dump(db), len(list(tmp_path.rglob("*.sqlite")))
-
-    run(db)
-    assert _dump(db) == before and len(list(tmp_path.rglob("*.sqlite"))) == taken
-
-    _without_skip(monkeypatch)
-    run(db)
-    assert _dump(db) != before and len(list(tmp_path.rglob("*.sqlite"))) == taken + 1
-    _sql(db, stamp)
-    assert _dump(db) == before
-
-
-# Failures at head: the same outcome, error, backup and telemetry as the existing order.
+# Default and option compared at head, on copies of the same database. The
+# telemetry events are compared in order. Anything not listed as a difference
+# must be equal; anything listed must differ.
 
 
 def _corrupt_index(db: Path, _monkeypatch) -> None:
@@ -327,6 +479,13 @@ def _verification_raises(_db: Path, monkeypatch) -> None:
         raise sqlite3.DatabaseError("cannot verify")
 
     monkeypatch.setattr(runner_module, "run_verification", fail)
+
+
+def _backup_raises(_db: Path, monkeypatch) -> None:
+    def fail(**_kwargs):
+        raise BackupError("no space left on device")
+
+    monkeypatch.setattr(runner_module, "create_snapshot", fail)
 
 
 def _unreadable_scripts(_db: Path, monkeypatch) -> None:
@@ -352,14 +511,57 @@ def _foreign_identity(db: Path, _monkeypatch) -> None:
     _sql(db, "PRAGMA application_id=12345")
 
 
-def _ops(db: Path) -> StorageModuleOps:
-    return StorageModuleOps(
-        module_id="policy",
-        db_path=db,
-        module_application_id=get_module_application_id("policy"),
-        target_user_version=0,
-    )
+FAULTS = {
+    "healthy": (),
+    "verification_fails": (_corrupt_index,),
+    "verification_raises": (_verification_raises,),
+    "backup_raises": (_backup_raises,),
+    "backup_raises_verification_fails": (_backup_raises, _corrupt_index),
+    "backup_raises_verification_raises": (_backup_raises, _verification_raises),
+    "unreadable_scripts": (_unreadable_scripts,),
+    "second_revision_row": (_second_revision_row,),
+    "unknown_revision": (_unknown_revision,),
+    "foreign_identity": (_foreign_identity,),
+}
 
+# fault: (events with the default, events with the option). "migrate" also stands
+# for migrate_with_verify; + is success, - is failure.
+EVENTS = {
+    "healthy": (
+        ["backup+", "verify+", "verify+", "migrate+"],
+        ["verify+", "migrate+"],
+    ),
+    "verification_fails": (
+        ["backup+", "verify-", "verify-", "verify-", "migrate-"],
+        ["verify-", "backup+", "verify-", "verify-", "migrate-"],
+    ),
+    "verification_raises": (
+        ["backup+", "verify-", "migrate-"],
+        ["verify-", "backup+", "migrate-"],
+    ),
+    "backup_raises": (["backup-", "migrate-"], ["verify+", "migrate+"]),
+    "backup_raises_verification_fails": (
+        ["backup-", "migrate-"],
+        ["verify-", "backup-", "migrate-"],
+    ),
+    "backup_raises_verification_raises": (
+        ["backup-", "migrate-"],
+        ["verify-", "backup-", "migrate-"],
+    ),
+    "unreadable_scripts": (
+        ["backup+", "verify+", "verify+", "migrate-"],
+        ["migrate-"],
+    ),
+    "second_revision_row": (
+        ["backup+", "verify+", "verify+", "migrate-"],
+        ["backup+", "verify+", "verify+", "migrate-"],
+    ),
+    "unknown_revision": (
+        ["backup+", "verify+", "verify+", "migrate-"],
+        ["backup+", "verify+", "verify+", "migrate-"],
+    ),
+    "foreign_identity": (["migrate-"], ["migrate-"]),
+}
 
 CONSUMERS = {
     "run_migrations": lambda db: _migrations("policy").run_migrations(db),
@@ -372,53 +574,83 @@ CONSUMERS = {
 }
 
 
+def _differences(fault: str, consumer: str) -> set[str]:
+    """What the option changes, beyond the event order above."""
+    if fault == "healthy":  # run_migrations returns None either way
+        return {"database", "backups"} | (
+            set() if consumer == "run_migrations" else {"result"}
+        )
+    if fault == "backup_raises":
+        return {"result"}  # the default raises; the option succeeds
+    if fault == "unreadable_scripts":
+        return {"result", "backups"}  # the option raises before any backup
+    return set()
+
+
+def _without_times(value: object) -> str:
+    """Timestamps and durations differ between any two runs, including two defaults."""
+    seen = re.sub(r"\d{4}-?\d\d-?\d\dT[\d:]+([+]00:00|Z)", "<time>", repr(value))
+    return re.sub(r"duration_ms\W+\d+", "<duration>", seen)
+
+
 @pytest.mark.parametrize("consumer", CONSUMERS)
-@pytest.mark.parametrize(
-    "fault",
-    [
-        _corrupt_index,
-        _verification_raises,
-        _unreadable_scripts,
-        _second_revision_row,
-        _unknown_revision,
-        _foreign_identity,
-    ],
-)
-def test_failure_at_head_matches_the_existing_order(tmp_path, fault, consumer):
-    _migrations("policy").run_migrations(tmp_path / "healthy.db")
+@pytest.mark.parametrize("fault", FAULTS)
+def test_default_and_option_at_head(tmp_path, fault, consumer):
+    healthy = tmp_path / "healthy.db"
+    _migrations("policy").run_migrations(healthy)
+    _sql(healthy, STAMP)
     work = tmp_path / "work"
 
-    def outcome(*, skip: bool):
+    def outcome(*, option: bool) -> dict[str, object]:
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
         db = work / "policy.db"
-        shutil.copyfile(tmp_path / "healthy.db", db)
+        shutil.copyfile(healthy, db)
         hook = _Hook()
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(runner_module, "NoopStorageTelemetryHook", lambda: hook)
-            fault(db, patch)
-            if not skip:
-                _without_skip(patch)
+            for apply in FAULTS[fault]:
+                apply(db, patch)
+            if option:
+                _opt_in_everywhere(patch)
             try:
                 result = CONSUMERS[consumer](db)
             except Exception as exc:
                 result = (type(exc), str(exc))
-        snapshots = [_dump(path) for path in sorted(work.rglob("*.sqlite"))]
-        seen = repr((result, _dump(db), snapshots, sorted(hook.ends, key=repr)))
-        seen = re.sub(r"\d{4}-?\d\d-?\d\dT[\d:]+([+]00:00|Z)", "<time>", seen)
-        return re.sub(r"duration_ms\W+\d+", "<duration>", seen), len(snapshots)
+        return {
+            "result": _without_times(result),
+            "database": _without_times(_dump(db)),
+            "backups": [
+                _without_times(_dump(path)) for path in sorted(work.rglob("*.sqlite"))
+            ],
+            "events": [
+                ("migrate" if op.startswith("migrate") else op) + "-+"[ok]
+                for op, ok, _ in hook.ends
+            ],
+        }
 
-    existing, proposed = outcome(skip=False), outcome(skip=True)
-    assert proposed == existing
-    assert proposed[1] == (0 if fault is _foreign_identity else 1)
+    default, option = outcome(option=False), outcome(option=True)
+    assert (default["events"], option["events"]) == EVENTS[fault]
+    differ = {k for k in ("result", "database", "backups") if default[k] != option[k]}
+    assert differ == _differences(fault, consumer)
 
 
-def test_failed_verification_at_head_backs_up_before_the_upgrade(tmp_path, monkeypatch):
-    hook = _Hook()
-    runner = _runner(tmp_path, "policy", telemetry_hook=hook)
+def test_option_backup_error_carries_the_verification_error(tmp_path, monkeypatch):
+    assert _runner(tmp_path, "policy").migrate(target="head").success
+    _verification_raises(None, monkeypatch)
+    _backup_raises(None, monkeypatch)
+    with pytest.raises(BackupError, match="no space") as default:
+        _runner(tmp_path, "policy").migrate(target="head")
+    with pytest.raises(BackupError, match="no space") as option:
+        _opted_in(tmp_path, "policy").migrate(target="head")
+    assert default.value.__context__ is None
+    assert isinstance(option.value.__context__, sqlite3.DatabaseError)
+
+
+def test_option_failed_verification_backs_up_before_the_upgrade(tmp_path, monkeypatch):
+    runner = _opted_in(tmp_path, "policy")
     assert runner.migrate(target="head").success
     _corrupt_index(runner.db_path, monkeypatch)
-    hook.ends.clear()
     order = []
     real = runner._apply_alembic_upgrade
     monkeypatch.setattr(
@@ -428,85 +660,3 @@ def test_failed_verification_at_head_backs_up_before_the_upgrade(tmp_path, monke
     )
     report = runner.migrate(target="head")
     assert report.success is False and report.rolled_back is True and order == [2]
-    # The one telemetry difference: at head, the first two events swap places.
-    assert [operation for operation, *_ in hook.ends][:2] == ["verify", "backup"]
-
-
-# What may do anything, so is never skipped: supplied scripts and verifier hooks.
-
-
-def test_supplied_env_still_runs_at_head_after_a_backup(tmp_path):
-    scripts = tmp_path / "scripts"
-    shutil.copytree(discover_module_alembic_paths("policy")[1], scripts)
-    with (scripts / "env.py").open("a") as env:
-        env.write(
-            "\nimport sqlite3\nfrom alembic import context\n"
-            "url = context.config.get_main_option('sqlalchemy.url')\n"
-            "with sqlite3.connect(url.removeprefix('sqlite:///')) as conn:\n"
-            "    conn.execute('CREATE TABLE IF NOT EXISTS env_runs (n)')\n"
-            "    conn.execute('INSERT INTO env_runs VALUES (1)')\n"
-        )
-    for expected in (1, 2):
-        report = _runner(tmp_path, "policy", alembic_script_location=scripts).migrate(
-            target="head"
-        )
-        assert report.success and report.backup is not None
-        assert _sql(tmp_path / "policy.db", "SELECT count(*) FROM env_runs") == [
-            (expected,)
-        ]
-    assert len(_snaps(tmp_path)) == 2
-
-
-@pytest.mark.parametrize("revision", ["0001_baseline", "head"])
-def test_writing_hook_runs_after_the_backup(tmp_path, revision):
-    assert _runner(tmp_path, "policy").migrate(target=revision).success
-
-    def hook(conn):
-        conn.execute("CREATE TABLE IF NOT EXISTS hook_wrote (n)")
-        return []
-
-    report = _runner(tmp_path, "policy", verifier_hook=hook).migrate(target="head")
-    query = "SELECT name FROM sqlite_master WHERE name='hook_wrote'"
-    assert report.success and _sql(tmp_path / "policy.db", query)
-    assert _sql(Path(report.backup.snapshot_path), query) == []
-
-
-@pytest.mark.parametrize("revision", ["0001_baseline", "head"])
-def test_raising_hook_still_leaves_a_backup(tmp_path, revision):
-    assert _runner(tmp_path, "policy").migrate(target=revision).success
-    before = _dump(tmp_path / "policy.db")
-
-    def hook(conn):
-        raise RuntimeError("hook failed")
-
-    with pytest.raises(RuntimeError, match="hook failed"):
-        _runner(tmp_path, "policy", verifier_hook=hook).migrate(target="head")
-    snapshots = _snaps(tmp_path)
-    assert len(snapshots) == 2 and before in [_dump(path) for path in snapshots]
-
-
-# The pending-upgrade neighbour.
-
-
-def test_pending_upgrade_order_and_restored_content(tmp_path, monkeypatch):
-    hook = _Hook()
-    runner = _runner(tmp_path, "policy", telemetry_hook=hook)
-    assert runner.migrate(target="0001_baseline").success
-    before = _dump(runner.db_path)
-    hook.ends.clear()
-    real = runner._update_metadata_after_migration
-
-    def fail(**kwargs):
-        real(**kwargs)
-        raise MigrationApplyError("forced")
-
-    monkeypatch.setattr(runner, "_update_metadata_after_migration", fail)
-    report = runner.migrate(target="head")
-    assert report.success is False and report.rolled_back is True
-    assert _dump(runner.db_path) == before
-    assert [operation for operation, *_ in hook.ends] == [
-        "backup",
-        "verify",
-        "verify",
-        "migrate",
-    ]

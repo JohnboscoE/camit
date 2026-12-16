@@ -1,27 +1,5 @@
-diff --git a/src/openminion/modules/storage/migrations/models.py b/src/openminion/modules/storage/migrations/models.py
-index c10fdc5..0eb3753 100644
---- a/src/openminion/modules/storage/migrations/models.py
-+++ b/src/openminion/modules/storage/migrations/models.py
-@@ -64,7 +64,7 @@ class MigrationReport:
-     target: str
-     before: DbState
-     after: DbState
--    backup: BackupArtifact
-+    backup: BackupArtifact | None  # None: already current, so no backup was taken
-     verification: VerificationReport
-     success: bool
-     duration_ms: int
-@@ -78,7 +78,7 @@ class MigrationReport:
-             "target": self.target,
-             "before": self.before.to_dict(),
-             "after": self.after.to_dict(),
--            "backup": self.backup.to_dict(),
-+            "backup": self.backup.to_dict() if self.backup is not None else None,
-             "verification": self.verification.to_dict(),
-             "success": self.success,
-             "rolled_back": self.rolled_back,
 diff --git a/src/openminion/modules/storage/migrations/runner.py b/src/openminion/modules/storage/migrations/runner.py
-index 9144ba1..b49830c 100644
+index 9144ba1..118081f 100644
 --- a/src/openminion/modules/storage/migrations/runner.py
 +++ b/src/openminion/modules/storage/migrations/runner.py
 @@ -28,6 +28,7 @@ from openminion.modules.storage.migrations.models import (
@@ -32,62 +10,69 @@ index 9144ba1..b49830c 100644
  )
  from openminion.modules.storage.migrations.meta_rows import rows_to_meta
  from openminion.modules.storage.migrations.postgres_schema import (
-@@ -99,6 +100,9 @@ class MigrationRunner:
+@@ -68,6 +69,7 @@ class MigrationRunner:
+         telemetry_hook: StorageTelemetryHook | None = None,
+         postgres_schema: ModuleSchema | None = None,
+         select_postgres_schema: bool = False,
++        skip_if_current: bool = False,
+     ) -> None:
+         """On PostgreSQL the module writes into one schema (#446).
+ 
+@@ -77,6 +79,10 @@ class MigrationRunner:
+         the engine is connected with the configured storage URL and the runner selects the
+         module's schema under it; without it the engine's own current schema must hold the
+         module's proven history or nothing but its objects.
++
++        ``skip_if_current`` is off by default, which keeps the backup-first order. When a
++        caller turns it on, a bundled SQLite module that is already at ``head`` is verified
++        first and, if that passes, reported without a backup or an upgrade (#1125).
+         """
+         self.module_id = module_id.strip()
+         self.db_path = Path(db_path).expanduser().resolve(strict=False)
+@@ -99,6 +105,10 @@ class MigrationRunner:
              if alembic_script_location is not None
              else discovered_script_location
          )
 +        self._uses_bundled_scripts = (
 +            alembic_ini_path is None and alembic_script_location is None
 +        )
++        self.skip_if_current = skip_if_current
          self.default_backup_mode = default_backup_mode
          self.sqlite3_bin = sqlite3_bin
          self.target_user_version = target_user_version
-@@ -271,24 +275,34 @@ class MigrationRunner:
+@@ -271,9 +281,29 @@ class MigrationRunner:
                      f"found {before.application_id}"
                  )
  
 -            backup_artifact = self.backup()
-+            backup_artifact = (
-+                None if self._sqlite_is_current(before, target) else self.backup()
-+            )
++            if self.skip_if_current and self._sqlite_is_current(before, target):
++                # Opt-in (#1125): verify before deciding whether to copy. If that fails
++                # or raises, the backup is taken before the outcome is reported, and a
++                # failed verification continues on the default path below.
++                verified = False
++                try:
++                    verification = self.verify(level="quick")
++                    verified = verification.ok
++                finally:
++                    if not verified:
++                        backup_artifact = self.backup()
++                if verified:
++                    telemetry.success = True
++                    return self._current_head_report(
++                        target=target,
++                        before=before,
++                        verification=verification,
++                        started=started,
++                    )
++            else:
++                backup_artifact = self.backup()
++                verification = self.verify(level="quick")
  
 -            verification = self.verify(level="quick")
-+            verification: VerificationReport | None = None
-+            try:
-+                verification = self.verify(level="quick")
-+            finally:
-+                # A current database that fails or cannot finish verification still
-+                # leaves the recovery artifact before the outcome is reported.
-+                if backup_artifact is None and not (verification and verification.ok):
-+                    backup_artifact = self.backup()
              success = False
              rolled_back = False
              error: str | None = None
-             try:
--                self._apply_alembic_upgrade(target=target)
--                self._update_metadata_after_migration(target=target)
--                verification = self.verify(level="quick")
--                if not verification.ok:
--                    raise VerificationError(
--                        "Post-migration verification failed with fatal findings."
--                    )
-+                if backup_artifact is not None:
-+                    self._apply_alembic_upgrade(target=target)
-+                    self._update_metadata_after_migration(target=target)
-+                    verification = self.verify(level="quick")
-+                    if not verification.ok:
-+                        raise VerificationError(
-+                            "Post-migration verification failed with fatal findings."
-+                        )
-                 success = True
-             except Exception as exc:  # noqa: BLE001
-                 error = str(exc)
--                if auto_rollback:
-+                if auto_rollback and backup_artifact is not None:
-                     restore_snapshot(
-                         snapshot_path=Path(backup_artifact.snapshot_path),
-                         target_db_path=self.db_path,
-@@ -315,6 +329,32 @@ class MigrationRunner:
+@@ -315,6 +345,66 @@ class MigrationRunner:
              telemetry.error = report.error
              return report
  
@@ -96,6 +81,7 @@ index 9144ba1..b49830c 100644
 +
 +        Bundled ``env.py`` files only call ``run_module_env``. Supplied scripts and
 +        verifier hooks may write anything, so those runners always back up first.
++        Errors reading the bundled scripts are raised to the caller.
 +        """
 +        if (
 +            target != "head"
@@ -109,13 +95,46 @@ index 9144ba1..b49830c 100644
 +            or "last_migrated_at" not in before.om_meta
 +        ):
 +            return False
-+        try:
-+            head = self._resolve_target_revision(target)
-+        except Exception:  # noqa: BLE001 - the upgrade reads the same scripts and reports it
-+            return False
++        head = self._resolve_target_revision(target)
 +        with closing(sqlite3.connect(str(self.db_path))) as conn:
 +            revisions = conn.execute("SELECT version_num FROM alembic_version")
 +            return revisions.fetchall() == [(head,)]
++
++    def _current_head_report(
++        self,
++        *,
++        target: str,
++        before: DbState,
++        verification: VerificationReport,
++        started: float,
++    ) -> MigrationReport:
++        """Report for an opted-in database that was current and passed verification.
++
++        Nothing was copied or written. As on the PostgreSQL path, ``backup`` names no
++        snapshot file.
++        """
++        return MigrationReport(
++            module_id=self.module_id,
++            db_path=str(self.db_path),
++            target=target,
++            before=before,
++            after=self.detect(),
++            backup=BackupArtifact(
++                module_id=self.module_id,
++                source_db_path=str(self.db_path),
++                snapshot_path="",
++                mode="not-taken",
++                created_at=datetime.now(timezone.utc)
++                .replace(microsecond=0)
++                .isoformat(),
++                user_version=before.user_version,
++                schema_head=before.om_meta.get("schema_head")
++                or before.alembic_revision,
++            ),
++            verification=verification,
++            success=True,
++            duration_ms=int((time.monotonic() - started) * 1000),
++        )
 +
      def verify(self, *, level: str = "quick"):
          with self._instrument_operation("verify") as telemetry:
