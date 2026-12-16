@@ -1,0 +1,134 @@
+diff --git a/src/openminion/modules/brain/loop/tools/transcript.py b/src/openminion/modules/brain/loop/tools/transcript.py
+index a50510c..0d834a2 100644
+--- a/src/openminion/modules/brain/loop/tools/transcript.py
++++ b/src/openminion/modules/brain/loop/tools/transcript.py
+@@ -153,6 +153,9 @@ def replay_tool_messages(
+         output = payload.get("output") if event_type == "tool.call.completed" else None
+         error = payload.get("error") if event_type == "tool.call.blocked" else None
+         result_payload = output if output is not None else error
++        truncation = payload.get("truncation")
++        if isinstance(output, dict) and isinstance(truncation, dict):
++            result_payload = {**output, "truncation": truncation}
+         results.append(
+             Message(
+                 role="tool",
+diff --git a/src/openminion/modules/session/storage/event_writes.py b/src/openminion/modules/session/storage/event_writes.py
+index baa7769..30daa97 100644
+--- a/src/openminion/modules/session/storage/event_writes.py
++++ b/src/openminion/modules/session/storage/event_writes.py
+@@ -14,6 +14,7 @@ _TOOL_TRANSCRIPT_EVENTS = {
+     "tool.call.blocked",
+ }
+ _UNSUPPORTED_TOOL_TERMINALS = {"tool.call.failed", "tool.call.error"}
++_TRUNCATION_FIELD_LIMIT = 16
+ _SENSITIVE_KEY_PARTS = (
+     "api_key",
+     "authorization",
+@@ -25,8 +26,56 @@ _SENSITIVE_KEY_PARTS = (
+ )
+ 
+ 
+-def _bounded_tool_value(value: Any, *, depth: int = 0) -> Any:
+-    if depth >= 6:
++def _child_path(parent: str, key: str) -> str:
++    segment, _ = redact_sensitive_text(key)
++    segment = " ".join(segment.split())
++    if len(segment) > 64:
++        segment = f"{segment[:64]}..."
++    return f"{parent}.{segment}" if parent else segment
++
++
++class _Cuts:
++    """Cuts made while bounding one value: the first 16 entries and a count of all."""
++
++    __slots__ = ("count", "fields")
++
++    def __init__(self) -> None:
++        self.count = 0
++        self.fields: list[dict[str, Any]] = []
++
++
++def _record_cut(
++    cuts: _Cuts | None, path: str, kind: str, kept: int, total: int
++) -> None:
++    if cuts is None:
++        return
++    cuts.count += 1
++    if len(cuts.fields) < _TRUNCATION_FIELD_LIMIT:
++        cuts.fields.append({"path": path, "kind": kind, "kept": kept, "total": total})
++
++
++def _truncation_summary(cuts: _Cuts) -> dict[str, Any]:
++    if not cuts.count:
++        return {}
++    summary: dict[str, Any] = {
++        "truncated": True,
++        "field_count": cuts.count,
++        "fields": list(cuts.fields),
++    }
++    if cuts.count > len(cuts.fields):
++        summary["omitted_fields"] = cuts.count - len(cuts.fields)
++    return {"truncation": summary}
++
++
++def _bounded_tool_value(
++    value: Any,
++    *,
++    depth: int = 0,
++    path: str = "",
++    cuts: _Cuts | None = None,
++) -> Any:
++    if depth >= 6 and isinstance(value, (dict, list, tuple)):
++        _record_cut(cuts, path, "depth", 0, len(value))
+         return "[TRUNCATED]"
+     if isinstance(value, dict):
+         bounded: dict[str, Any] = {}
+@@ -35,20 +84,28 @@ def _bounded_tool_value(value: Any, *, depth: int = 0) -> Any:
+             if any(part in key.lower() for part in _SENSITIVE_KEY_PARTS):
+                 bounded[key] = "[REDACTED]"
+             else:
+-                bounded[key] = _bounded_tool_value(item, depth=depth + 1)
++                bounded[key] = _bounded_tool_value(
++                    item, depth=depth + 1, path=_child_path(path, key), cuts=cuts
++                )
+         if len(value) > 50:
++            _record_cut(cuts, path, "mapping", 50, len(value))
+             bounded["_truncated_fields"] = len(value) - 50
+         return bounded
+     if isinstance(value, (list, tuple)):
+         bounded_items = [
+-            _bounded_tool_value(item, depth=depth + 1) for item in list(value)[:50]
++            _bounded_tool_value(
++                item, depth=depth + 1, path=f"{path}[{index}]", cuts=cuts
++            )
++            for index, item in enumerate(list(value)[:50])
+         ]
+         if len(value) > 50:
++            _record_cut(cuts, path, "sequence", 50, len(value))
+             bounded_items.append(f"[TRUNCATED {len(value) - 50} ITEMS]")
+         return bounded_items
+     if isinstance(value, str):
+         redacted, _ = redact_sensitive_text(value)
+         if len(redacted) > 4096:
++            _record_cut(cuts, path, "string", 4096, len(redacted))
+             return f"{redacted[:4096]}[TRUNCATED {len(redacted) - 4096} CHARS]"
+         return redacted
+     return value
+@@ -152,13 +209,16 @@ def _canonical_tool_payload(
+             raise ValueError("tool.call.completed requires status=success")
+         if "error" in payload:
+             raise ValueError("tool.call.completed must not contain error")
++        cuts = _Cuts()
++        output = _bounded_tool_value(payload.get("output"), cuts=cuts)
+         return {
+             "schema_version": 1,
+             "turn_scope_id": turn_scope_id,
+             "call_id": call_id,
+             **invocation,
+             "status": "success",
+-            "output": _bounded_tool_value(payload.get("output")),
++            "output": output,
++            **_truncation_summary(cuts),
+         }
+     if status not in {"error", "blocked", "timeout"}:
+         raise ValueError("tool.call.blocked requires status=error, blocked, or timeout")

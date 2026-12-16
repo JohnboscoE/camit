@@ -4,7 +4,7 @@
 |---|---|
 | A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). **Confirmed by a maintainer.** [First proposal](https://github.com/openminion/openminion/issues/1125#issuecomment-7668007134), then [four](https://github.com/openminion/openminion/issues/1125#issuecomment-7670129352) [revised](https://github.com/openminion/openminion/issues/1125#issuecomment-7680025308) [versions](https://github.com/openminion/openminion/issues/1125#issuecomment-7706268919) [after their reviews](https://github.com/openminion/openminion/issues/1125#issuecomment-7760005000). The latest keeps the existing backup-first path as the default; the skip is an option that no caller turns on. No PR until the scope is approved. |
 | B. Memory hit credits go to the wrong database | **Do not file.** Its root cause is already described in the comments on #1080, where a maintainer is tracking it. Comment draft below, not posted. |
-| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747). They asked to see how old and new versions handle the same saved event before choosing a fix; not done yet, no fix written. |
+| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747), then a [tested prototype](https://github.com/openminion/openminion/issues/1126#issuecomment-7707123366) and a [revision](https://github.com/openminion/openminion/issues/1126#issuecomment-7760385164) after their review, in `upstream/`. No PR until the scope is approved. |
 | D. `output_type` schema never sent | **Do not file.** Already #853. |
 | Closure judge replaces a valid reply | **Do not file.** Already #720. Comment draft below, not posted. |
 
@@ -112,6 +112,13 @@ anything at depth 6 or more before the tool result is stored, and `replay_tool_m
 **Workaround**: store memory content as a JSON string.
 **Corrections**: earlier drafts said this happens at recall, then that it happens on every later step. Neither
 is right.
+
+**Prototype (2026-12-16)**: `upstream/prototype-truncation-facts-1126.patch` and its 17 tests, for review only. It keeps
+plain values at depth 6, stores at most 16 cut entries with a count of the rest, and replays them to the model. An
+earlier version also accepted the old writer's payload when the same call was written again across an upgrade; the
+maintainer showed that this hides a different result, because `dev` stores two different values at depth 6 identically.
+That part was removed: such a duplicate is now always a conflict. On `dev` at `6a5726a`, all 17 tests pass with the
+prototype, 11 fail without it, and the 25 existing transcript tests pass on both.
 
 ---
 
