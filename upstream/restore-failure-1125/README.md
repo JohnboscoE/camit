@@ -25,3 +25,6 @@ process was killed. The target's dump differs from the snapshot's in one row: `p
 Runs, in order: 1 chunk B with the diff, failed; 2 the restore file alone, 4 passed, twice on each checkout;
 3 chunk B on `dev`, passed; 4 chunk B with the diff, `F` then killed; 5 chunk B with the diff split in two,
 passed. All in the foreground, one after another.
+
+## Attachments (2026-12-16)
+At the maintainer's request ([#1125 comment 7766683162](https://github.com/openminion/openminion/issues/1125#issuecomment-7766683162)), `attachments/` holds run 4's failing test directory as a tarball, the logs, the command, the package list and the hashes. `MANIFEST.md` gives the commits, the environment and the synthetic-data check.
