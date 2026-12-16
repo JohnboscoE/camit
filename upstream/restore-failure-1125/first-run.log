@@ -1,0 +1,49 @@
+..ss.......................sss...................................s.s.... [ 37%]
+.......................................................................F [ 75%]
+................................................                         [100%]
+=================================== FAILURES ===================================
+_ test_storagectl_restore_replaces_the_target_with_the_snapshot[existing-target] _
+
+tmp_path = PosixPath('/tmp/pytest-of-<user>/pytest-79/test_storagectl_restore_replac0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7fb06b456330>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7fb06be34590>
+target_name = 'session.db'
+
+    @TARGETS
+    def test_storagectl_restore_replaces_the_target_with_the_snapshot(
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        target_name: str,
+    ) -> None:
+        live, snapshot = _backed_up_session_db(tmp_path, capsys)
+        target = tmp_path / target_name
+        snapshot_content = _content(snapshot)
+        assert "probe_marker" in snapshot_content["tables"]
+        assert _marker(snapshot) == "before-backup"
+        assert target.exists() == (target == live)
+        if target.exists():
+            assert _marker(target) == "after-backup"
+        reporter = _record_progress(monkeypatch)
+    
+        payload = _storagectl(capsys, *_restore_args(target, snapshot))
+    
+>       assert _content(target) == snapshot_content
+E       AssertionError: assert {'application...    );', ...]} == {'application...    );', ...]}
+E         
+E         Omitting 3 identical items, use -vv to show
+E         Differing items:
+E         {'dump': ['BEGIN TRANSACTION;', 'CREATE TABLE alembic_version (\n\tversion_num VARCHAR(32) NOT NULL, \n\tCONSTRAINT al..._name TEXT NOT NULL,\n                ts TEXT NOT NULL,\n                row_json TEXT NOT NULL\n            );', ...]} != {'dump': ['BEGIN TRANSACTION;', 'CREATE TABLE alembic_version (\n\tversion_num VARCHAR(32) NOT NULL, \n\tCONSTRAINT al..._name TEXT NOT NULL,\n                ts TEXT NOT NULL,\n                row_json TEXT NOT NULL\n            );', ...]}
+E         Use -v to get more diff
+
+tests/storage/test_storagectl_restore.py:139: AssertionError
+=============================== warnings summary ===============================
+../../camit-venv/lib/python3.12/site-packages/_pytest/config/__init__.py:1636
+  ~/camit-venv/lib/python3.12/site-packages/_pytest/config/__init__.py:1636: PytestConfigWarning: Unknown config option: timeout
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/storage/test_storagectl_restore.py::test_storagectl_restore_replaces_the_target_with_the_snapshot[existing-target]
+1 failed, 184 passed, 7 skipped, 1 warning in 229.22s (0:03:49)

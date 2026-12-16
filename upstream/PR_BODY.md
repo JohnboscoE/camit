@@ -1,3 +1,7 @@
+> **Withdrawn (2026-12-16).** The maintainer asked not to add an option for a design they have not selected; they
+> keep the caller and contract decision ([#1125 comment](https://github.com/openminion/openminion/issues/1125#issuecomment-7760037267)).
+> Do not submit this. It is kept only as a record of what was proposed.
+
 # How to submit (from your fork, only after the maintainer lifts the hold on #1125)
 
 ```bash
@@ -53,11 +57,14 @@ The PostgreSQL path is not changed.
 
 ### Validation
 - `tests/storage/test_current_head_controls.py`: 122 pass. On `dev`, the 23 tests that use only the default path pass
-  too; the other 99 fail because `dev` has no such option.
+  too; the other 99 fail on `dev` only because the parameter does not exist (98 by `TypeError`, one by a wrong import in
+  the test, since fixed). They show an API difference, not a behaviour change.
 - Ten faults at head, through five consumers each, with the option off and on: telemetry events compared in order, and
   every difference in result, database and backups listed.
 - Each of the 17 modules through its own `run_migrations`: the default still backs up and rewrites only
   `last_migrated_at`; with the option on, nothing changes and no backup is taken.
 - `tests/storage`, the `storage migrate` CLI tests and the wallet policy tests: same result with and without the change
   (444 passed, 25 skipped, 2 failed because `docs/trackers/artifacts/storage-benchmarks/baseline.json` is not in the repo).
-- Not run against a PostgreSQL server.
+- Not run against a PostgreSQL server. The PostgreSQL test only shows that branch is chosen.
+- One wider run with the diff failed `test_storagectl_restore_replaces_the_target_with_the_snapshot[existing-target]`, and a
+  repeat of the same command failed it again before a timeout; the cause is not known. See `restore-failure-1125/`.
