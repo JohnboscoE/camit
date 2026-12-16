@@ -4,7 +4,7 @@
 |---|---|
 | A. A database snapshot on every run | Filed: [#1125](https://github.com/openminion/openminion/issues/1125). **Confirmed by a maintainer.** [First proposal](https://github.com/openminion/openminion/issues/1125#issuecomment-7668007134), then [four](https://github.com/openminion/openminion/issues/1125#issuecomment-7670129352) [revised](https://github.com/openminion/openminion/issues/1125#issuecomment-7680025308) [versions](https://github.com/openminion/openminion/issues/1125#issuecomment-7706268919) [after their reviews](https://github.com/openminion/openminion/issues/1125#issuecomment-7760005000). The last one was an option that no caller turns on; the maintainer [declined it](https://github.com/openminion/openminion/issues/1125#issuecomment-7760037267) as an unused extension point and keeps the caller and contract decision, so it is [withdrawn](https://github.com/openminion/openminion/issues/1125#issuecomment-7763114975). A `storagectl restore` test failure seen in the wider runs is kept in `upstream/restore-failure-1125/`. No PR. |
 | B. Memory hit credits go to the wrong database | **Do not file.** Its root cause is already described in the comments on #1080, where a maintainer is tracking it. Comment draft below, not posted. |
-| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747), then a [tested prototype](https://github.com/openminion/openminion/issues/1126#issuecomment-7707123366) and a [revision](https://github.com/openminion/openminion/issues/1126#issuecomment-7760385164) after their review, in `upstream/`. No PR until the scope is approved. |
+| C. Recalled object memory becomes `[TRUNCATED]` | Filed: [#1126](https://github.com/openminion/openminion/issues/1126). **Confirmed by a maintainer.** [Proposal posted](https://github.com/openminion/openminion/issues/1126#issuecomment-7668007747), then a [tested prototype](https://github.com/openminion/openminion/issues/1126#issuecomment-7707123366) and a [revision](https://github.com/openminion/openminion/issues/1126#issuecomment-7760385164) after their review, in `upstream/`. The maintainer [reproduced the 17/25 passes and 11/6 split](https://github.com/openminion/openminion/issues/1126#issuecomment-7762977752) and accepted the corrections as proposal-level evidence only; brain/core stays on hold. [Upgrade and error contracts stated](https://github.com/openminion/openminion/issues/1126#issuecomment-7763229271), including a correction: error details also keep depth-6 values. No PR. |
 | D. `output_type` schema never sent | **Do not file.** Already #853. |
 | Closure judge replaces a valid reply | **Do not file.** Already #720. Comment draft below, not posted. |
 
@@ -119,6 +119,9 @@ earlier version also accepted the old writer's payload when the same call was wr
 maintainer showed that this hides a different result, because `dev` stores two different values at depth 6 identically.
 That part was removed: such a duplicate is now always a conflict. On `dev` at `6a5726a`, all 17 tests pass with the
 prototype, 11 fail without it, and the 25 existing transcript tests pass on both.
+The shared bounder also changes `tool.call.requested` arguments and `tool.call.blocked` errors: a plain value at depth 6
+is kept there too, with no `truncation` summary. Writing the same call across versions conflicts whenever the bounded
+payload differs (`upstream/check_args_errors_across_versions_1126.py`).
 
 ---
 
