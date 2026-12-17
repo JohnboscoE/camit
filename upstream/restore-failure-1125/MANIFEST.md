@@ -51,7 +51,19 @@ installed (see the warning in the log). The only per-run limit is the shell's `t
 - `pip-freeze.txt` and `chunk.sh`.
 
 ## Synthetic data check
-All three databases contain only the session schema, `alembic_version` and `om_meta` (`module_id`, `schema_head`,
-`last_migrated_at`), plus the test's `probe_marker` row. Every other table has 0 rows. A strings search over the
-files, free pages included, found only schema text, migration metadata and the `before-backup`/`after-backup` markers.
-No user name, home path, `/tmp` path or other host detail appears in any attachment.
+**Corrected 2026-12-17.** An earlier version of this section said that all three databases contain the test's
+`probe_marker` row. That was wrong for `0-none.sqlite`, as the maintainer found
+([#1125 comment 7793792078](https://github.com/openminion/openminion/issues/1125#issuecomment-7793792078)). Read-only
+inspection of the files in the tarball gives:
+
+- `session.db` (target) and the snapshot each contain the session schema (25 tables), `alembic_version`, `om_meta`
+  (`module_id`, `schema_head`, `last_migrated_at`) and one `probe_marker` row: `after-backup` in the target and
+  `before-backup` in the snapshot. Every other table has 0 rows.
+- `0-none.sqlite` contains only three tables, `core_events`, `core_sidecar_rows` and `sidecar_ingest_log`, all with 0
+  rows. It has no `probe_marker`, `alembic_version` or `om_meta` table and no free pages, and neither marker string
+  occurs in its bytes.
+- All three pass `PRAGMA integrity_check`.
+
+A strings search over the files, free pages included, found only schema text, migration metadata and the
+`before-backup`/`after-backup` markers, the markers only in the target and the snapshot. No user name, home path,
+`/tmp` path or other host detail appears in any attachment.
