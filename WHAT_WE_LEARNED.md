@@ -10,7 +10,8 @@ Feedback for the OpenMinion team, most useful first. Each item links to its issu
    the result through a tool call avoided it. (#720; [offline repro](evidence/judge-rewrite-repro.txt))
 4. **Keep recalled values when a turn continues, and tell the model what was cut.** Even `{"city": "Lagos"}` is
    lost. We posted a proposal with test cases. (#1126)
-5. **Skip the database copy when there is nothing to migrate.** We posted a tested fix for review. (#1125)
+5. **Skip the database copy when there is nothing to migrate.** We proposed a fix and withdrew it after the
+   maintainer's review. (#1125)
 6. **The tool-result marker is a good pattern.** It tells the model exactly which field was cut. The same idea
    would help for instructions and replayed memory.
 

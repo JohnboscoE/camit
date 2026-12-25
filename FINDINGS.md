@@ -38,7 +38,7 @@ results; raw numbers from that run: `evidence/limits-openminion-0.1.26.json`.
    must describe the format.
 3. Recalled object memory is redacted on replay (bug C).
 4. Every run snapshots two SQLite databases even at schema head; the `.bak` directories grow without bound
-   (bug A, #1125, fix in `upstream/`).
+   (bug A, #1125; withdrawn proposal kept in `upstream/`).
 5. Memory hit credits go to the wrong database (bug B; root cause already on #1080).
 6. Overhead: one auditor run with 2 tool calls made 11 model calls (runtime-internal structured calls for
    memory extraction, freshness, completion status and the closure judge). Expect latency on slow providers.
